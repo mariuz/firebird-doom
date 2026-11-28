@@ -997,7 +997,7 @@ async function netStats() {
  * (-nomonsters, -respawn, -fast); me is this browser's player.
  */
 async function beginNet({ me, players, mapName, skill, seed, deathmatch = 0, timer = 0, nomonsters = 0, respawn = 0, fast = 0, save = null,
-  startTic = 0, startPaused = false }, links) {
+  startTic = 0, startPaused = false, host = 1 }, links, held = []) {
   if (recorder) finishRecording();
   demoPlayer = null;
   paused = false;
@@ -1008,9 +1008,18 @@ async function beginNet({ me, players, mapName, skill, seed, deathmatch = 0, tim
   const strings = chatStrings(parseDehStrings(wad.dehacked() + '\n' + (dehPatch?.text ?? '')));
   const chat = new Chat({ me, players, strings, say: chatSay });
   amCheating = 0;   // (a netgame starts a fresh DOOM: no IDDT carried over from a game alone)
-  net = { me, players, deathmatch, timer, nomonsters, respawn, fast, links, chat, ls: new Lockstep({ me, players, send, start: startTic }), sums: new Map(),
-    special: 0, saveName: '', paused: startPaused, out: new Set() };
+  net = { me, players, deathmatch, timer, nomonsters, respawn, fast, links, chat, ls: new Lockstep({ me, players, send, start: startTic, host }), sums: new Map(),
+    special: 0, saveName: '', paused: startPaused, out: new Set(), mesh: new Map() };
   netWait = 0;
+  const n = net;
+  // (a takeover: the players this page can still reach, and the new host told of)
+  n.ls.reachable = () => [...n.links].filter(([, l]) => !l.dead && l.ch?.readyState === 'open').map(([p]) => p);
+  n.ls.onHost = (old, now) => {
+    const l = n.links.get(old);
+    if (l) { l.dead = true; l.close(); n.links.delete(old); }
+    pageSay(now === n.me ? `Player ${old} left: you're the host now.` : `Player ${old} left: player ${now} is the host now.`);
+    netPanel();
+  };
   // (host) a guest gone: the game goes on without them (D_QuitNetGame), and they can be let back in
   net.ls.onDrop = (pid) => {
     net.links.get(pid)?.close();
@@ -1018,6 +1027,8 @@ async function beginNet({ me, players, mapName, skill, seed, deathmatch = 0, tim
     netPanel();
   };
   for (const [pid, link] of links) attachNetLink(pid, link);
+  // (what the host sent while this page was still reading its start message)
+  for (const m of held) links.get(host)?.onmessage(m);
   settings.skill = skill;
   $('skill').value = String(skill);
   $('map').value = mapName;
@@ -1035,14 +1046,69 @@ function attachNetLink(pid, link) {
   link.onmessage = (m) => {
     // (a goodbye: nothing more goes down that link, which its sender is closing)
     if (m?.t === 'desync' || m?.t === 'bye') link.dead = true;
-    if (net?.links === links) net.ls.receive(pid, m);
+    if (net?.links !== links) return;
+    if (typeof m?.t === 'string' && m.t.startsWith('mesh')) { meshMessage(net, pid, m); return; }
+    net.ls.receive(pid, m);
   };
   link.onclose = () => {
-    if (net?.links !== links || net.ls.error) return;
-    // the host gone ends it; a guest gone drops out, and the rest play on
-    if (pid !== 1) { net.ls.drop(pid); return; }
-    net.ls.fail('the host left');
+    if (net?.links !== links || net.ls.error || links.get(pid) !== link) return;
+    // the host gone: another takes over (Lockstep's lost); a guest gone drops out, and the rest
+    // play on; a link between two guests gone changes nothing until there's a takeover
+    if (pid === net.ls.hostId) net.ls.lost(pid);
+    else if (net.ls.host) net.ls.drop(pid);
   };
+}
+
+/**
+ * The guests' links to each other, for a takeover should the host go (not vanilla's). The host
+ * asks one guest of each pair for an invite (mesh), passes it to the other (mesh-invite), and
+ * their reply back (mesh-reply): the codes go over the game's own links, and nobody pastes any.
+ */
+function meshPairs(n, pids) {
+  for (const a of pids) for (const b of [...n.links.keys()]) {
+    if (a !== b && b !== n.me && !n.ls.out.has(b) && !(pids.includes(b) && b < a)) n.links.get(Math.min(a, b))?.send({ t: 'mesh', with: Math.max(a, b) });
+  }
+}
+
+async function meshMessage(n, pid, m) {
+  const who = (v) => Number.isInteger(v) && v >= 1 && v <= n.players && v !== pid;
+  const code = typeof m.code === 'string' && m.code.length < 20000;
+  try {
+    if (n.ls.host) {
+      // (the host passes a pair's codes along)
+      if (m.t === 'mesh-invite' && who(m.to) && code) n.links.get(m.to)?.send({ t: 'mesh-invite', from: pid, code: m.code });
+      else if (m.t === 'mesh-reply' && who(m.to) && code) n.links.get(m.to)?.send({ t: 'mesh-reply', from: pid, code: m.code });
+      return;
+    }
+    if (pid !== n.ls.hostId) return;
+    const upHost = (msg) => n.links.get(n.ls.hostId)?.send(msg);
+    if (m.t === 'mesh' && who(m.with) && m.with !== n.me) {
+      const invite = await createInvite({ iceServers: await iceServers() });
+      if (net !== n) { invite.cancel(); return; }
+      n.mesh.get(m.with)?.cancel();
+      n.mesh.set(m.with, invite);
+      upHost({ t: 'mesh-invite', to: m.with, code: invite.code });
+    } else if (m.t === 'mesh-invite' && who(m.from) && m.from !== n.me && code) {
+      const { reply, link } = await acceptInvite(m.code, { iceServers: await iceServers() });
+      if (net !== n) return;
+      upHost({ t: 'mesh-reply', to: m.from, code: reply });
+      meshLink(n, m.from, await link);
+    } else if (m.t === 'mesh-reply' && who(m.from) && n.mesh.has(m.from) && code) {
+      const invite = n.mesh.get(m.from);
+      n.mesh.delete(m.from);
+      meshLink(n, m.from, await invite.accept(m.code));
+    }
+  } catch (err) {
+    console.warn(`[firebird-doom] no link to another player (${m.t}): ${err.message}`);
+  }
+}
+
+/** a guest's link to another guest, made: kept beside the one to the host */
+function meshLink(n, pid, link) {
+  const old = n.links.get(pid);
+  if (net !== n || (old && !old.dead)) { link.close(); return; }
+  n.links.set(pid, link);
+  attachNetLink(pid, link);
 }
 
 /** Out of the netgame (and the lobby): the links closed, back to one player at the next start. */
@@ -1052,8 +1118,9 @@ function leaveNet(why) {
   // others have stopped sending on it (WebKit reports a send that crosses a close
   // as a page error, whatever catches it)
   if (net && !net.ls.error) {
-    // (a guest says goodbye and the game goes on without them; the host going ends it for all)
-    for (const l of links) l.send(net.me === 1 ? { t: 'desync', why: 'the host left' } : { t: 'bye' });
+    // (a goodbye, and the game goes on without them; the host's too: another takes over)
+    for (const l of links) l.send({ t: 'bye' });
+    for (const inv of net.mesh.values()) inv.cancel();
     for (const l of links) { l.dead = true; setTimeout(() => l.close(), 1000); }
   } else for (const l of links) l.close();
   lobby.invite?.cancel();
@@ -1067,7 +1134,7 @@ function leaveNet(why) {
 function netPanel(say) {
   const host = lobby.role === 'host';
   // (the host of a netgame someone has dropped out of can invite them back)
-  const gone = net && net.me === 1 && !net.ls.error ? [...net.ls.out].sort((a, b) => a - b) : [];
+  const gone = net && net.ls.host && !net.ls.error ? [...net.ls.out].sort((a, b) => a - b) : [];
   $('net-host').disabled = net ? !gone.length || !!lobby.invite
     : lobby.role === 'guest' || !!lobby.invite || lobby.links.length >= MAX_PLAYERS - 1;
   $('net-host').textContent = gone.length ? `Invite player ${gone[0]} back` : 'Invite a player';
@@ -1078,7 +1145,7 @@ function netPanel(say) {
   if (say !== undefined) $('net-status').textContent = say;
   else if (net) {
     $('net-status').textContent = net.ls.error ? `Stopped: ${net.ls.error}.`
-      : `In the ${net.deathmatch ? 'deathmatch' : 'game'}: player ${net.me} of ${net.players}.`
+      : `In the ${net.deathmatch ? 'deathmatch' : 'game'}: player ${net.me} of ${net.players}${net.ls.host ? ' (the host)' : `, player ${net.ls.hostId} the host`}.`
         + (net.out.size ? ` Out of it: player ${[...net.out].sort().join(', player ')}${gone.length ? ' (Invite lets them back in)' : ''}.` : '');
   }
 }
@@ -1128,11 +1195,13 @@ async function rejoinGuest(pid, link) {
   const save = await captureGame(db, { seen: [], didSecret: [...didSecret] });
   const packed = await packSave(save);
   if (packed.length > NET_SAVE_MAX) { release(`The game is too big to send to player ${pid}.`); return; }
-  link.send({ t: 'start', you: pid, players: net.players, map: save.map, skill: save.skill, seed: 0, wad: wadKey, dm: net.deathmatch,
+  link.send({ t: 'start', you: pid, host: net.me, players: net.players, map: save.map, skill: save.skill, seed: 0, wad: wadKey, dm: net.deathmatch,
     timer: net.timer, nomonsters: net.nomonsters, respawn: net.respawn, fast: net.fast, save: packed, rejoin: { tic, paused: net.paused } });
+  net.links.get(pid)?.close();
   net.links.set(pid, link);
   attachNetLink(pid, link);
   net.ls.rejoin(pid);
+  meshPairs(net, [pid]);
   net.ls.hold = false;
   net.ls.flush();
   $('net-out').value = '';
@@ -1225,8 +1294,11 @@ $('net-connect').addEventListener('click', async () => {
       const l = await link;
       lobby.guest = l;
       netPanel(`Connected. Waiting for the host to start (load the same WAD: ${$('wadname').textContent}).`);
+      const held = [];
       l.onmessage = async (m) => {
-        if (m.t !== 'start' || net) return;
+        // (the host's next messages – a link to another player, the first tics – wait for the game)
+        if (m?.t !== 'start') { if (!net && held.length < 1000) held.push(m); return; }
+        if (net) return;
         // a netgame from the host's save: unpacked and checked before anything else
         let save = null;
         if (m.save !== undefined) {
@@ -1242,7 +1314,8 @@ $('net-connect').addEventListener('click', async () => {
         }
         // (from the network: check it all before it goes anywhere near the game)
         const ok = m.wad === wadKey && wad.mapNames().includes(m.map) && [1, 2, 3, 4, 5].includes(m.skill)
-          && Number.isInteger(m.seed) && Number.isInteger(m.you) && m.you >= 2 && m.you <= m.players && m.players <= MAX_PLAYERS
+          && Number.isInteger(m.seed) && Number.isInteger(m.you) && m.you >= 1 && m.you <= m.players && m.players <= MAX_PLAYERS
+          && (m.host === undefined || (Number.isInteger(m.host) && m.host >= 1 && m.host <= m.players)) && m.you !== (m.host ?? 1)
           && [0, 1, 2].includes(m.dm) && Number.isInteger(m.timer) && m.timer >= 0 && m.timer < 1000
           && [m.nomonsters, m.respawn, m.fast].every((v) => v === 0 || v === 1)
           && (m.rejoin === undefined || (save && Number.isInteger(m.rejoin.tic) && m.rejoin.tic >= 0 && typeof m.rejoin.paused === 'boolean'));
@@ -1258,8 +1331,8 @@ $('net-connect').addEventListener('click', async () => {
         for (const o of NET_OPTIONS) $(`net-${o}`).checked = m[o] === 1;
         // (a rejoin: the game from the host's save, and the lockstep from that save's tic)
         beginNet({ me: m.you, players: m.players, mapName: m.map, skill: m.skill, seed: m.seed, deathmatch: m.dm, timer: m.timer,
-          nomonsters: m.nomonsters, respawn: m.respawn, fast: m.fast, save, startTic: m.rejoin?.tic ?? 0, startPaused: m.rejoin?.paused ?? false },
-        new Map([[1, l]]))
+          nomonsters: m.nomonsters, respawn: m.respawn, fast: m.fast, save, startTic: m.rejoin?.tic ?? 0, startPaused: m.rejoin?.paused ?? false, host: m.host ?? 1 },
+        new Map([[m.host ?? 1, l]]), held.splice(0))
           .catch((err) => setStatus(err.message, true));
       };
       l.onclose = () => { if (!net) { lobby.guest = null; lobby.role = null; netPanel('The host went away.'); } };
@@ -1308,7 +1381,9 @@ $('net-start').addEventListener('click', async () => {
   lobby.invite?.cancel();
   Object.assign(lobby, { role: null, links: [], invite: null, guest: null });
   for (const [pid, link] of links) link.send({ t: 'start', you: pid, players, map: mapName, skill, seed, wad: wadKey, dm, timer, ...opts, ...(packed ? { save: packed } : {}) });
-  beginNet({ me: 1, players, mapName, skill, seed, deathmatch: dm, timer, ...opts, save }, links).catch((err) => setStatus(err.message, true));
+  beginNet({ me: 1, players, mapName, skill, seed, deathmatch: dm, timer, ...opts, save }, links)
+    .then(() => { if (net?.links === links) meshPairs(net, [...links.keys()]); })
+    .catch((err) => setStatus(err.message, true));
 });
 $('net-leave').addEventListener('click', () => {
   const was = !!net;
@@ -2010,7 +2085,7 @@ async function boot() {
       // a .lmp (its bytes), as the Load… button plays one
       playLmp: (bytes, name) => playLmp(Uint8Array.from(bytes), name),
       get chat() { return net && { on: net.chat.on, line: net.chat.line.text, queued: net.chat.queue.length }; },
-      get net() { return net && { me: net.me, players: net.players, deathmatch: net.deathmatch, timer: net.timer, nomonsters: net.nomonsters, respawn: net.respawn, fast: net.fast, tic: net.ls.executed, error: net.ls.error, sums: Object.fromEntries(net.sums), paused: net.paused }; },
+      get net() { return net && { me: net.me, host: net.ls.hostId, links: net.ls.reachable().sort(), players: net.players, deathmatch: net.deathmatch, timer: net.timer, nomonsters: net.nomonsters, respawn: net.respawn, fast: net.fast, tic: net.ls.executed, error: net.ls.error, sums: Object.fromEntries(net.sums), paused: net.paused }; },
       // a slot's save, for tests: its name, map and the game it holds
       saveRecord: (slot) => saves.get(`${wadKey}|${slot}`),
       // the walls the page drew last, against FRAME_WALLS asked now (the kept answer must be the same)

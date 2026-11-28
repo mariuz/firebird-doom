@@ -462,9 +462,14 @@ try {
   assert(map1 === 'E1M2', `use skips the counting and goes on to ${map1}`);
 
   // an ending (doom.finale previews E1M8's): it melts in too
-  await doom(() => window.doom.finale('E1M8'));
-  await until(() => window.doom.melting, null, 10000);
-  await until(() => !window.doom.melting);
+  // (watched from inside the page: beside the other tests a melt can start and end between two of
+  // this side's polls)
+  await doom(() => {
+    window.__endMelt = false;
+    const w = setInterval(() => { if (window.doom.melting) { window.__endMelt = true; clearInterval(w); } }, 5);
+    window.doom.finale('E1M8');
+  });
+  await until(() => window.__endMelt && !window.doom.melting, null, 30000);
   assert(await doom(() => window.doom.screen) === 'finale', "E1M8's ending melts in over the level");
 
   // End Game, from the Options menu: back to the title

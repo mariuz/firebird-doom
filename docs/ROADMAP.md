@@ -42,9 +42,12 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
   L7, playing them on the page, L8, netgames, and L9, netgames through a level's end, are done.
   Left: someone with id's WADs running `WAD=/path/to/doom.wad npm run test:lmp` against their
   demos.
-- **Host migration** (Multiplayer; not vanilla, ask first): every command goes through the host,
-  so the host leaving ends the game for everyone. Another peer could take over from the last tic
-  all agreed on.
+- ~~**Host migration**~~ (Multiplayer; not vanilla, asked for). Done: the host links the guests to each
+  other as a game starts, passing their codes along. When the host goes, the lowest-numbered player
+  still in the game takes over (`Lockstep.lost` in `src/net.js`): it gathers the tics the others
+  had and the commands they'd made for the tics after, and goes on from the last tic any of them
+  had. The old host can be invited back. Before: every command went through the host, so the host
+  leaving ended the game for everyone.
 - **The simulation's speed** (Simulation): measured in the page (headless Chromium, walking E1M1),
   a frame's `doom_tic` was 14–124 ms and `frame_walls` 6–40 ms, both in the engine's Worker,
   against 1–5 ms of drawing on the page's own thread – so it's the simulation that holds frames

@@ -1010,8 +1010,18 @@ command), they don't come back if dead, and a boss's death counts only the playe
 had started). The host's panel offers **Invite player 2 back**: the host holds its tics, lets every
 one it has sent run, and sends that game as a save at that tic in the start message, the way a
 netgame starts from a save; the returning player restores it and the lockstep goes on from the next
-tic with them in it. The host can't leave this way, as every command goes through it: the host
-leaving ends the game for all, and each guest's page says so ("Co-op stopped: the host left."), as it does for any stop it hears of from another page. At a new level a player who is out gets no body and no random
+tic with them in it.
+
+The host leaving doesn't end the game either. That is the port's own too: in DOOM the game ended
+with its arbitrator. Every command goes through the host, so as a game starts the host also links
+the guests to each other. It passes each pair's invite and reply along over the game's own links,
+so nobody swaps more codes. When the host goes (its goodbye, or its link dropping), the
+lowest-numbered player still in the game takes over, and every page says so ("Player 1 left:
+player 2 is the host now."). It asks the others which tics they had and sends again whatever one
+of them missed, then goes on from the last tic any of them had. Each player's commands for the
+tics after go into its own. Every page keeps its last 64 tics and its own commands for this. The
+old host is out of the game from then, like any guest who leaves, and the new host can invite them
+back. A player who can't reach the new host stops, and its page says why. At a new level a player who is out gets no body and no random
 draw for their start (`P_SpawnMapThing` passes over a player not in the game), and the
 intermission leaves them out too: co-op's screen has no row for them, deathmatch's matrix no
 numbers, and nobody's frags of them count (`WI_fragSum`). If they come back there, they start at
@@ -1023,7 +1033,13 @@ exit and the intermission into the next map, then a deathmatch. On the way it pa
 and goes on from the guest, saves from the host into both browsers, and starts a netgame again
 from that save. The guest leaves, the host plays on, and the guest comes back by a new invite into the same game. Last, four pages play together, the host relaying for three guests. Each guest's keys
 move only their own player, and the four games agree while everyone fires. A chat to one player (G, I, B or
-R) reaches only them, and when one guest leaves, the other two are told. That last part was missing before
+R) reaches only them, and when one guest leaves, the other two are told. Then the host leaves too.
+Player 2 takes over, with the links the guests made to each other, and players 2 and 3 play on in
+step. Player 2 then invites the old host's page back in, as player 1 and a guest now. With two
+players, the guest whose host leaves plays on alone as the host. `npm run test:netgame` takes
+over in four peers over the pretend network. There, the host's last tic reaches player 3 alone,
+so the new host finds it in player 3's report and sends it on. The old host comes back under the
+new one, and a second takeover follows the new host's goodbye. That last part was missing before
 the test: a guest's reason for stopping reached only the host, so the other guests froze without a word.
 
 ![The deathmatch intermission: killers down the side, victims along the top, each player's frags of each other and their totals](docs/screenshot-deathmatch.png)

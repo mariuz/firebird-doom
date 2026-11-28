@@ -16,10 +16,18 @@
 // from the next tic the host sends out, their command is null – out of the game – and the
 // others play on. The host can let them back in: it holds its tics, saves the game as it
 // stands after the last it sent, and the returning player starts from that save at that
-// tic; their commands are wanted again from the next (rejoin). The host going ends it.
+// tic; their commands are wanted again from the next (rejoin).
 //
-// The connection: WebRTC data channels, peer to peer, a star through the
-// host. With no server to introduce the players, they swap codes themselves
+// The host going doesn't end it (not vanilla: DOOM's game ended with its arbitrator). The guests
+// have links to each other too, made through the host as the game starts (the host passes each
+// pair's invite and reply along, so nobody swaps more codes), and the lowest-numbered player still
+// in the game takes over: it asks the others which tics they had, sends again whatever one of them
+// missed, and goes on from the last tic any of them had (lost, below). Every peer keeps its last
+// tics and its own commands for that. The old host is out of the game from then, and the new one
+// can let them back in like any other.
+//
+// The connection: WebRTC data channels, peer to peer: the game's traffic a star through the
+// host, with the guests' links to each other standing by for a takeover. With no server to introduce the players, they swap codes themselves
 // (the host's invite, the guest's reply): an SDP offer and answer, sent once
 // ICE gathering has finished, through a public STUN server. With a relay
 // (worker/relay.js, a Cloudflare Worker: relayClient below) the host's invite
@@ -27,7 +35,7 @@
 // way, and its TURN servers carry the game for players whose NATs won't let
 // them reach each other directly.
 
-export const NET_VERSION = 5;   // (2: the launch options and the chatchar; 3: the special; 4: a save in the start message; 5: drops and rejoins)
+export const NET_VERSION = 6;   // (2: the launch options and the chatchar; 3: the special; 4: a save in the start message; 5: drops and rejoins; 6: the host's place handed on)
 
 /**
  * The ticcmd's ninth value, G_BuildTiccmd's BT_SPECIAL: 0 none, SPECIAL_PAUSE
@@ -37,35 +45,45 @@ export const SPECIAL_PAUSE = 1;
 export const SPECIAL_SAVE = 2;
 export const MAX_PLAYERS = 4;
 const IDLE = [0, 0, 0, 0, 0, 0, 0];
+/** how many tics back each peer keeps the tics it has had, and its own commands: enough for a takeover */
+const KEEP = 64;
 
 /** The lockstep protocol, transport aside: send(to, msg) delivers MSG to player TO (or 'all'). */
 export class Lockstep {
   /**
-   * @param me       this peer's player number (1 = the host)
+   * @param me       this peer's player number
    * @param players  how many in the game
    * @param send     (to: number | 'all', msg) → void
    * @param delay    tics of input delay
    * @param ahead    how far past the last tic run a peer may submit
    * @param start    the tic play starts after (a player rejoining: the tic of the host's save)
+   * @param host     the host's player number (1 at the start; another once the host has gone)
    */
-  constructor({ me, players, send, delay = 3, ahead = 12, start = 0 }) {
+  constructor({ me, players, send, delay = 3, ahead = 12, start = 0, host = 1 }) {
     this.me = me;
     this.players = players;
     this.send = send;
     this.delay = delay;
     this.ahead = ahead;
-    this.host = me === 1;
+    this.hostId = host;
+    this.host = me === host;
     this.submitted = start;      // the last tic this peer submitted a command for
     this.executed = start;       // the last tic taken by the game
     this.broadcast = start;      // (host) the last tic sent out complete
-    this.out = new Set();        // (host) the players who have dropped out
+    this.out = new Set();        // the players out of the game (the host's word; a guest's from the newest tic it has)
     this.inTic = new Map();      // (host) tic → how many were in it (whose checksums count)
     this.hold = false;           // (host) no more tics out for now (a rejoin's save is being made)
     this.onDrop = () => {};      // (host) told of a player who has gone
+    this.onHost = () => {};      // told of a new host: (old, now)
+    this.reachable = () => [];   // the players this peer has a live link to (for a takeover)
     this.pending = new Map();    // (host) tic → array of commands so far
     this.ready = [];             // complete tics, in order: { tic, cmds }
     this.early = new Map();      // (guest) tic → commands, however they arrived
+    this.got = new Map();        // every complete tic had lately, tic → commands (KEEP of them)
+    this.mine = new Map();       // this peer's own commands lately, tic → command
     this.sums = new Map();       // (host) tic → { player: checksum }
+    this.checkFrom = 0;          // (host) checksums of tics before this aren't compared (a takeover's)
+    this.moving = null;          // (a new host) the takeover under way: who it waits for, what they had
     this.error = null;
     // the pipeline starts with DELAY tics of standing still
     for (let i = 0; i < delay; i++) this.submit(IDLE);
@@ -77,24 +95,45 @@ export class Lockstep {
   /** This peer's command for its next tic. */
   submit(cmd) {
     const tic = ++this.submitted;
-    if (this.host) this.collect(1, tic, cmd);
-    else this.send(1, { t: 'cmd', tic, cmd });
+    this.mine.set(tic, cmd);
+    this.mine.delete(tic - KEEP);
+    if (this.host) this.collect(this.me, tic, cmd);
+    else this.send(this.hostId, { t: 'cmd', tic, cmd });
     return tic;
+  }
+
+  /** a complete tic, kept for a takeover */
+  keep(tic, cmds) {
+    this.got.set(tic, cmds);
+    this.got.delete(tic - KEEP);
   }
 
   /** A message from player FROM. */
   receive(from, m) {
     if (this.error) return;
     if (m.t === 'cmd' && this.host) this.collect(from, m.tic, m.cmd);
+    else if (m.t === 'bye' && from === this.hostId) this.lost(from);
     else if (m.t === 'bye' && this.host) this.drop(from);
-    else if (m.t === 'tic' && !this.host) { if (m.tic > this.executed) this.early.set(m.tic, m.cmds); }
-    else if (m.t === 'sum' && this.host) this.checksum(from, m.tic, m.sum);
+    else if (m.t === 'tic' && !this.host && from === this.hostId) {
+      if (m.tic > this.executed) this.early.set(m.tic, m.cmds);
+      if (Array.isArray(m.cmds)) {
+        this.keep(m.tic, m.cmds);
+        // (who's out of the game, as the host's newest tic has it: a null command)
+        this.out = new Set(m.cmds.map((c, i) => (c === null ? i + 1 : 0)).filter(Boolean));
+      }
+    } else if (m.t === 'sum' && this.host) this.checksum(from, m.tic, m.sum);
+    else if (m.t === 'host' && from !== this.hostId) {
+      // a new host says so before this peer has seen the old one go: gone, then (a host itself
+      // hearing another: two took over, and that can't go on)
+      if (!this.host) this.lost(this.hostId);
+      if (this.hostId !== from && !this.error) this.fail(`player ${from} and player ${this.hostId} both took over as host`);
+    } else if (m.t === 'takeover' && this.moving?.waiting.has(from)) this.reported(from, m);
     else if (m.t === 'desync') {
       // (host) a guest's reason for stopping goes on to the others: the host is the
       // only link they have, so without it three or four players would just freeze.
       // Not back to the one who said it: its channel may be on its way down, and
       // WebKit reports a send on that as a page error, whatever catches it
-      if (this.host) for (let p = 2; p <= this.players; p++) if (p !== from) this.send(p, { t: 'desync', why: m.why });
+      if (this.host) for (let p = 1; p <= this.players; p++) if (p !== from && p !== this.me) this.send(p, { t: 'desync', why: m.why });
       this.fail(m.why);
     }
   }
@@ -109,9 +148,9 @@ export class Lockstep {
     this.flush();
   }
 
-  /** (host) every complete tic out, in order – unless held */
+  /** (host) every complete tic out, in order – unless held, or a takeover is still gathering */
   flush() {
-    while (!this.hold) {
+    while (!this.hold && !this.moving) {
       const next = this.pending.get(this.broadcast + 1);
       if (!next || next.some((c) => c === undefined)) break;
       this.broadcast++;
@@ -119,22 +158,94 @@ export class Lockstep {
       this.inTic.set(this.broadcast, next.filter((c) => c !== null).length);
       this.send('all', { t: 'tic', tic: this.broadcast, cmds: next });
       this.ready.push({ tic: this.broadcast, cmds: next });
+      this.keep(this.broadcast, next);
     }
   }
 
   /** (host) player P has gone: out of every tic not yet sent, and the game goes on without them */
   drop(p) {
-    if (!this.host || p === 1 || this.out.has(p)) return;
+    if (!this.host || p === this.me || this.out.has(p)) return;
     this.out.add(p);
     for (const row of this.pending.values()) if (row[p - 1] === undefined) row[p - 1] = null;
     this.onDrop(p);
-    this.flush();
+    if (this.moving?.waiting.delete(p)) this.settle();
+    else this.flush();
   }
 
   /** (host) player P is back, from the tic after the last sent (the one their save is of) */
   rejoin(p) {
     this.out.delete(p);
     for (const [tic, row] of this.pending) if (tic > this.broadcast) row[p - 1] = undefined;
+    this.flush();
+  }
+
+  /**
+   * The host GONE (its goodbye, its link closed, or a new host heard from): not vanilla's – in DOOM
+   * the game ended with the arbitrator. The lowest-numbered player still in the game takes over,
+   * the same choice on every peer; out of the game are those the last tic had out, and GONE.
+   * The new host asks the others what they had (TAKEOVER), and goes on from the last tic any of them
+   * had: whatever one of them missed, it sends again, and the commands everyone had made for the
+   * tics after go into its own. A peer that can't reach the new host stops.
+   */
+  lost(gone) {
+    if (gone !== this.hostId || gone === this.me || this.error) return;
+    const out = new Set(this.out);
+    out.add(gone);
+    let next = 0;
+    for (let p = 1; p <= this.players && !next; p++) if (!out.has(p)) next = p;
+    const live = new Set(this.reachable());
+    if (!next || (next !== this.me && !live.has(next))) { this.fail(next ? `the host left, and player ${next} can't be reached` : 'the host left'); return; }
+    this.hostId = next;
+    this.host = next === this.me;
+    this.out = out;
+    this.sums.clear();
+    this.inTic.clear();
+    this.onHost(gone, next);
+    if (this.host) {
+      // (the others still in it, each to say what they had; tics wait until they all have)
+      const waiting = new Set([...live].filter((p) => p !== this.me && !out.has(p)));
+      for (let p = 1; p <= this.players; p++) if (p !== this.me && !out.has(p) && !live.has(p)) out.add(p);
+      this.moving = { waiting, upto: new Map(), theirs: [] };
+      this.send('all', { t: 'host' });
+      this.settle();
+    } else {
+      let upto = this.executed;
+      while (this.got.has(upto + 1)) upto++;
+      this.send(next, { t: 'takeover', upto, got: [...this.got], mine: [...this.mine].filter(([t]) => t > upto) });
+    }
+  }
+
+  /** (a new host) player FROM's TAKEOVER: the tics they had, and their own commands past them */
+  reported(from, m) {
+    const num = (v) => (Number.isInteger(v) ? v : -1);
+    for (const [t, cmds] of Array.isArray(m.got) ? m.got : []) if (num(t) > 0 && Array.isArray(cmds) && !this.got.has(t)) this.got.set(t, cmds);
+    this.moving.upto.set(from, num(m.upto));
+    for (const [t, c] of Array.isArray(m.mine) ? m.mine : []) if (num(t) > 0) this.moving.theirs.push([from, t, c]);
+    this.moving.waiting.delete(from);
+    this.settle();
+  }
+
+  /** (a new host) everyone heard from: on from the last tic anyone had */
+  settle() {
+    if (!this.moving || this.moving.waiting.size) return;
+    const { upto, theirs } = this.moving;
+    this.moving = null;
+    let last = this.executed;
+    while (this.got.has(last + 1)) last++;
+    // (this peer's own: what it hadn't run yet, in order; the others: what each of them missed)
+    this.early.clear();
+    this.ready = [];
+    for (let t = this.executed + 1; t <= last; t++) this.ready.push({ tic: t, cmds: this.got.get(t) });
+    for (const [p, u] of upto) for (let t = Math.max(u, last - KEEP) + 1; t <= last; t++) this.send(p, { t: 'tic', tic: t, cmds: this.got.get(t) });
+    this.broadcast = last;
+    this.checkFrom = last + 1;
+    // (the tics after: the commands everyone had made for them, the new host's own among them)
+    for (const [t, row] of [...this.pending]) {
+      if (t <= last) this.pending.delete(t);
+      else for (const p of this.out) if (row[p - 1] === undefined) row[p - 1] = null;
+    }
+    for (const [t, c] of this.mine) if (t > last) this.collect(this.me, t, c);
+    for (const [p, t, c] of theirs) if (t > last) this.collect(p, t, c);
     this.flush();
   }
 
@@ -154,12 +265,13 @@ export class Lockstep {
 
   /** After running tic TIC, this peer's game checksum (every 35 tics). */
   report(tic, sum) {
-    if (this.host) this.checksum(1, tic, sum);
-    else this.send(1, { t: 'sum', tic, sum });
+    if (this.host) this.checksum(this.me, tic, sum);
+    else this.send(this.hostId, { t: 'sum', tic, sum });
   }
 
   /** (host) all the checksums for a tic in: they must agree */
   checksum(from, tic, sum) {
+    if (tic < this.checkFrom) return;
     let s = this.sums.get(tic);
     if (!s) { s = {}; this.sums.set(tic, s); }
     s[from] = sum;
@@ -171,7 +283,7 @@ export class Lockstep {
     for (const t of this.sums.keys()) if (t < tic) this.sums.delete(t);
     const values = Object.values(s);
     if (values.some((v) => v !== values[0])) {
-      const who = Object.entries(s).filter(([, v]) => v !== s[1]).map(([p]) => p).join(', ');
+      const who = Object.entries(s).filter(([, v]) => v !== s[this.me]).map(([p]) => p).join(', ');
       const why = `out of sync at tic ${tic} (player ${who})`;
       this.send('all', { t: 'desync', why });
       this.fail(why);

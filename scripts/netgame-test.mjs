@@ -337,6 +337,87 @@ assert(a === b, `two players' 120 tics of commands, played twice from the same s
     `…and rejoins from tic ${T}: from the next tic on all four run the same ${m4} tics, player 4's commands among them`);
 }
 
+// the host goes (not vanilla: DOOM's game ended with its arbitrator): the lowest-numbered player
+// still in takes over. Its last tic reached player 3 alone – the new host, player 2, and player 4
+// never had it – so the takeover finds it with player 3 and sends it on, and the three run the
+// same tics from there, player 1's command null; then player 1 comes back, under player 2
+{
+  const wire = [];
+  const alive = new Set([1, 2, 3, 4]);
+  const ps = [1, 2, 3, 4].map((me) => ({ me, ran: [] }));
+  const lockstep = (me, opts = {}) => {
+    const ls = new Lockstep({ me, players: 4, delay: 3, ...opts,
+      send: (to, m) => { for (const t of to === 'all' ? [1, 2, 3, 4].filter((x) => x !== me) : [to]) wire.push({ from: me, to: t, m: JSON.parse(JSON.stringify(m)) }); } });
+    ls.reachable = () => [...alive].filter((x) => x !== me);
+    return ls;
+  };
+  for (const p of ps) p.ls = lockstep(p.me);
+  const pump = (keep = () => true) => {
+    for (const w of wire.splice(0)) if (alive.has(w.to) && alive.has(w.from) && keep(w)) ps[w.to - 1].ls.receive(w.from, w.m);
+  };
+  const go = (clocks, upto) => {
+    for (let clock = 0; clock < clocks; clock++) {
+      pump();
+      for (const p of ps.filter((q) => alive.has(q.me))) {
+        if (p.ls.canSubmit() && p.ls.submitted < upto && (p.me + clock) % 3) p.ls.submit([p.me, clock % 2, 0, 0, 0, 0, 0]);
+        for (let t = p.ls.take(); t; t = p.ls.take()) p.ran.push(t);
+      }
+    }
+  };
+  go(200, 80);
+  // (the guests' last commands in, and the host's next tics out – to player 3 alone)
+  pump();
+  ps[0].ls.submit([1, 0, 0, 0, 0, 0, 0]);
+  for (const p of ps.slice(1)) p.ls.submit([p.me, 0, 0, 0, 0, 0, 0]);
+  pump((w) => w.from !== 1 || w.to === 3);
+  ps[0].ls.submit([1, 1, 0, 0, 0, 0, 0]);
+  pump((w) => w.from !== 1 || w.to === 3);
+  const had = ps.slice(1).map((p) => Math.max(...p.ls.got.keys()));
+  alive.delete(1);
+  // (player 2 notices first: the others hear from it before they've seen the host go)
+  ps[1].ls.lost(1);
+  go(400, 240);
+  const from = Math.min(...ps.slice(1).map((p) => p.ran.length ? p.ran[0].tic : 0));
+  const runs = ps.slice(1).map((p) => p.ran.filter((t) => t.tic > from));
+  const n = Math.min(...runs.map((r) => r.length));
+  const alike = runs.every((r) => JSON.stringify(r.slice(0, n)) === JSON.stringify(runs[0].slice(0, n)));
+  const taken = Math.max(...had);
+  const after = runs[0].filter((t) => t.tic > taken + 1);
+  const hosts = ps.slice(1).map((p) => p.ls.hostId);
+  assert(had[1] > had[0] && had[1] > had[2] && alike && n > taken + 60 && after.every((t) => t.cmds[0] === null && t.cmds.slice(1).every(Array.isArray))
+      && runs.every((r) => r.some((t) => t.tic === taken)) && hosts.every((h) => h === 2) && ps.slice(1).every((p) => !p.ls.error),
+    `the host goes, its last tic (${had[1]}) with player 3 alone (2 and 4 had ${had[0]}, ${had[2]}): player 2 takes over on all three (${hosts}), the tic reaches 2 and 4 through the takeover, and the three run the same ${n} tics, player 1's command null`);
+  // player 1 back: the new host holds its tics, and player 1 starts from the tic after the last sent
+  const host2 = ps[1];
+  host2.ls.hold = true;
+  go(50, 300);
+  const T = host2.ls.broadcast;
+  alive.add(1);
+  ps[0] = { me: 1, ran: [] };
+  ps[0].ls = lockstep(1, { start: T, host: 2 });
+  host2.ls.rejoin(1);
+  host2.ls.hold = false;
+  host2.ls.flush();
+  go(400, 420);
+  const since = (p) => p.ran.filter((t) => t.tic > T);
+  const m = Math.min(...ps.map((p) => since(p).length));
+  const same = ps.every((p) => JSON.stringify(since(p).slice(0, m)) === JSON.stringify(since(host2).slice(0, m)));
+  assert(m >= 60 && same && since(host2).slice(0, m).every((t) => Array.isArray(t.cmds[0])) && since(ps[0])[0]?.tic === T + 1 && ps.every((p) => !p.ls.error),
+    `…and player 1 comes back under player 2, from tic ${T}: all four run the same ${m} tics, player 1's commands among them`);
+  // the new host goes too: player 1, the lowest still in, takes over again; a goodbye this time
+  const before = Math.max(...ps.map((p) => p.ls.executed));
+  ps[1].ls.send('all', { t: 'bye' });
+  pump();
+  alive.delete(2);
+  go(400, 600);
+  const left = [0, 2, 3].map((i) => ps[i]);
+  const tail = left.map((p) => p.ran.filter((t) => t.tic > before));
+  const k = Math.min(...tail.map((r) => r.length));
+  assert(k >= 60 && tail.every((r) => JSON.stringify(r.slice(0, k)) === JSON.stringify(tail[0].slice(0, k))) && left.every((p) => p.ls.hostId === 1 && !p.ls.error)
+      && tail[0].slice(5, k).every((t) => t.cmds[1] === null),
+    `…and when player 2 says goodbye, player 1 takes over again: the three run the same ${k} tics, player 2's command null`);
+}
+
 // a player out of the game (no command this tic): out of PLAYERINGAME, not looked for
 {
   await loadMap(db, wad, res, map, { skill: 3, players: 2 });

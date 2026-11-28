@@ -415,15 +415,18 @@ try {
   assert(loaded.every((d) => d.game.MAP_NAME.trim() === savedGame.map && d.game.TIC >= savedGame.tic && d.net.tic < savedGame.tic
       && d.game.DEATHMATCH === 0 && d.net.deathmatch === 0 && d.mode === '0' && d.game.PLAYERS === 2) && loadedSame.same,
     `the host starts from its save: both games are on ${savedGame.map} at the save's tic ${savedGame.tic} and on (${loaded.map((d) => d.game.TIC).join(', ')}; ${loaded[0].net.tic} tics since the start), co-op as saved, and in step (tic ${loadedSame.tic})`);
-  // the host leaves: the guest's game stops, and its panel and status line say why – a stop
-  // heard from the other side, between frames, is told as one found here
+  // the host leaves (not vanilla: DOOM's game ended with its arbitrator): the guest takes over as
+  // the host and plays on alone, player 1 out of the game; the host's own page shows no error
   await host.evaluate(() => document.getElementById('net-leave').click());
-  await until(guest, () => /^Stopped: the host left/.test(document.getElementById('net-status').textContent), null, 30000);
-  const hostGone = await guest.evaluate(() => ({ status: document.getElementById('status').textContent, error: window.doom.net?.error }));
+  await until(guest, () => window.doom.net?.host === 2 && /Out of it: player 1/.test(document.getElementById('net-status').textContent), null, 30000);
+  const took = await guest.evaluate(() => window.doom.net.tic);
+  await until(guest, (t) => window.doom.net?.tic > t + 10 || !!window.doom.net?.error, took, 30000).catch(() => {});
+  const hostGone = await guest.evaluate(async () => ({ net: window.doom.net, panel: document.getElementById('net-status').textContent, said: window.doom.message,
+    in1: (await window.doom.sql('SELECT in_game FROM player WHERE id = 1'))[0].IN_GAME }));
   await host.waitForTimeout(500);
   const hostSide = await host.evaluate(() => document.getElementById('status').textContent);
-  assert(/Co-op stopped: the host left/.test(hostGone.status) && hostGone.error === 'the host left' && !/Error/.test(hostSide),
-    `the host leaves: the guest's game stops ("${hostGone.status}"), its panel says so; the host's own page shows no error ("${hostSide}")`);
+  assert(!hostGone.net.error && hostGone.net.tic > took + 10 && hostGone.in1 === 0 && /\(the host\)/.test(hostGone.panel) && !/Error/.test(hostSide),
+    `the host leaves: the guest takes over as the host and plays on alone (tic ${took} → ${hostGone.net.tic}), player 1 out of the game ("${hostGone.panel}"); the host's own page shows no error`);
   await guest.evaluate(() => document.getElementById('net-leave').click());
 
   // four players: the host invites three guests in turn, each with an invite of
@@ -545,6 +548,33 @@ try {
   const errs3 = await Promise.all([host, guest, g3].map((pg) => pg.evaluate(() => window.doom.net.error)));
   assert(three.same && errs3.every((e) => !e),
     `player 4 leaves: the other three play on, each told player 4 is out, and the three games agree at tic ${three.tic}`);
+
+  // the guests are linked to each other as well (the host passed their codes along), so when the
+  // host leaves, player 2 – the lowest still in – takes over, and players 2 and 3 play on in step
+  const meshed = await Promise.all([guest, g3].map((pg) => pg.evaluate(() => window.doom.net.links)));
+  await host.evaluate(() => document.getElementById('net-leave').click());
+  for (const pg of [guest, g3]) await until4(pg, () => window.doom.net?.host === 2 && /Out of it: player 1/.test(document.getElementById('net-status').textContent), null, 60000);
+  const two = await agree4([guest, g3]);
+  const after2 = await Promise.all([guest, g3].map((pg) => pg.evaluate(() => ({ net: window.doom.net, panel: document.getElementById('net-status').textContent }))));
+  assert(meshed[0].includes(3) && meshed[1].includes(2) && two.same && after2.every((x) => !x.net.error && x.net.host === 2)
+      && /\(the host\)/.test(after2[0].panel) && /player 2 the host/.test(after2[1].panel),
+    `the guests are linked to each other too (player 2 to ${meshed[0]}, player 3 to ${meshed[1]}): the host leaves, player 2 takes over, and players 2 and 3 agree at tic ${two.tic}`);
+  // …and player 2, the host now, lets player 1 back in: the old host's page joins as a guest
+  await until4(guest, () => /player 1 back/.test(document.getElementById('net-host').textContent) && !document.getElementById('net-host').disabled, null, 30000);
+  await guest.evaluate(() => document.getElementById('net-host').click());
+  await until4(guest, () => document.getElementById('net-out').value.length > 50);
+  await host.evaluate(() => document.getElementById('net-join').click());
+  await host.fill('#net-in', await value(guest, 'net-out'));
+  await host.evaluate(() => document.getElementById('net-connect').click());
+  await until4(host, () => document.getElementById('net-out').value.length > 50);
+  await guest.fill('#net-in', await value(host, 'net-out'));
+  await guest.evaluate(() => document.getElementById('net-connect').click());
+  await until4(host, () => window.doom.net && !window.doom.net.error && window.doom.net.me === 1 && window.doom.screen === 'level' && window.doom.settled, null, 120000);
+  for (const pg of [host, g3]) await until4(pg, () => window.doom.net?.links.includes(3) || window.doom.net?.links.includes(1), null, 60000).catch(() => {});
+  const back1 = await agree4([guest, g3, host]);
+  const roles1 = await Promise.all([host, guest, g3].map((pg) => pg.evaluate(() => window.doom.net)));
+  assert(back1.same && roles1.every((r) => !r.error && r.host === 2) && roles1[0].me === 1 && roles1[0].links.includes(3),
+    `…and lets player 1 back in, as a guest now: the three agree at tic ${back1.tic}, player 2 the host for all of them, player 1 linked to player 3 too`);
 
   // the relay (worker/relay.js, here its local stand-in): the host's invite becomes a
   // six-letter room code, the guest joins with just that, the reply goes back through
