@@ -100,9 +100,12 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
     starts.
   - **Checked so far:** it passes the browser test in Chromium and WebKit, and 60 WebKit page starts
     here didn't trap.
-  - **Next:** run the **Engine hunt** workflow (it builds that engine, then starts page after page
-    and runs the co-op test again and again in WebKit on GitHub's runners), and read the stack of
-    any stop in its logs.
+  - **First hunt, 4 December** (the **Engine hunt** workflow, WebKit on GitHub's runners): no
+    engine stopped, either in 120 page starts (60 rounds of two) or in six whole co-op runs, host
+    migration included.
+  - **What that leaves open:** the trap may not happen on the debug engine, which is slower and
+    compiled with other optimisations, or it may have gone with a newer WebKit (it was last seen on
+    11 November). If it comes back, run the hunt again, with more rounds.
 - **Declined extras**, noted where they come up: random sound pitch, the OPL3's rhythm mode and
   4-operator channels, a frag limit and obituaries (none of them vanilla 1.9).
 

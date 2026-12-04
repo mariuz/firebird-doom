@@ -228,7 +228,10 @@ try {
   const arrowsNow = async (p) => {
     await p.keyboard.press('Tab');
     await until(p, () => window.doom.automap.open && window.doom.automap.arrows.length > 0, null, 20000);
-    await p.waitForTimeout(300);
+    // (the arrows are those drawn last: two frames drawn with the map open, however long they take
+    // – a fixed wait beside the other tests could read the last game's)
+    const f = await p.evaluate(() => window.doom.debug.frames);
+    await until(p, (n) => window.doom.debug.frames > n + 2 && window.doom.automap.open, f, 30000);
     const arrows = await p.evaluate(() => window.doom.automap.arrows);
     await p.keyboard.press('Tab');
     return arrows;

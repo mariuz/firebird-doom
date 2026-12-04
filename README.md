@@ -1490,7 +1490,9 @@ WebKit. So far:
 - the debug engine passes the browser test in Chromium and WebKit;
 - 60 page starts in WebKit here came up without a stop;
 - it found that the engine makes one misaligned access while it starts. That is legal in
-  WebAssembly, so the bounds-only check (`SAFE_HEAP=2`) lets it through.
+  WebAssembly, so the bounds-only check (`SAFE_HEAP=2`) lets it through;
+- the first hunt on GitHub (4 December) had no engine stop in 120 WebKit page starts or in six
+  whole co-op runs.
 
 ## Simplifications
 
