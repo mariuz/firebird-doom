@@ -5,6 +5,9 @@
 //   node scripts/build.mjs --serve    build, then serve dist/ on :8080 WITHOUT
 //                                     COOP/COEP headers – exactly like GitHub
 //                                     Pages, which the page doesn't need.
+//   FIREBIRD_WASM_DIR=… node scripts/build.mjs   the engine (firebird-embedded-st.js and
+//                                     .wasm) from that folder instead of the package's: a
+//                                     debug build of it (electric-firebird's build.sh --debug)
 //
 // Everything is referenced relatively: a project site lives under /<repo>/.
 
@@ -79,8 +82,11 @@ fs.writeFileSync(
     worker.outputFiles[0].text,
 );
 
+// (FIREBIRD_WASM_DIR: another build of the engine, a debug one, to find where a trap happens)
+const engineDir = process.env.FIREBIRD_WASM_DIR ? path.resolve(process.env.FIREBIRD_WASM_DIR) : path.join(PKG, 'wasm');
+if (process.env.FIREBIRD_WASM_DIR) console.log(`the engine from ${engineDir}`);
 for (const f of ['firebird-embedded-st.js', 'firebird-embedded-st.wasm']) {
-  fs.copyFileSync(path.join(PKG, 'wasm', f), path.join(OUT, f));
+  fs.copyFileSync(path.join(engineDir, f), path.join(OUT, f));
 }
 
 // public/ verbatim (index.html, css, service worker, wads/ if present)

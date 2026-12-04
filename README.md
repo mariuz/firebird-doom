@@ -1479,6 +1479,19 @@ WebKit's engine stopped with `Out of bounds memory access` (a WebAssembly trap) 
 starting. Thirty paired starts in a row didn't repeat it. When it happens the co-op test reloads the page
 once and prints a warning, which is what a player would do.
 
+To find where it happens, the page can run on a debug engine. electric-firebird's `build.sh --debug`
+builds one with assertions, function names in its stack traces, and every load and store
+bounds-checked. `FIREBIRD_WASM_DIR=… npm run build` builds the page on it. Run that way, an access
+out of bounds stops at the instruction that makes it, rather than wherever the bad pointer leads.
+`node scripts/engine-hunt.mjs` starts pages over and over, two at a time, and reports any engine that
+stops. The **Engine hunt** workflow (started by hand) does all of it on GitHub's runners: it builds
+the debug engine, builds the page on it, starts pages, and runs the co-op test again and again in
+WebKit. So far:
+- the debug engine passes the browser test in Chromium and WebKit;
+- 60 page starts in WebKit here came up without a stop;
+- it found that the engine makes one misaligned access while it starts. That is legal in
+  WebAssembly, so the bounds-only check (`SAFE_HEAP=2`) lets it through.
+
 ## Simplifications
 
 Every thing and every weapon runs on DOOM's own frame tables. DOOM's state table is in Firebird

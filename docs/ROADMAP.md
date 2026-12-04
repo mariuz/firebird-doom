@@ -92,8 +92,17 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
   `game.sql`: compiled again over a loaded map, a tic took 33 ms instead of 9. It wasn't the
   right plan for this list, so the list's plans are pinned with `PLAN`. Moving the rasteriser off the main thread, as once planned here,
   would save only its 1–5 ms; the page already waits on the engine without blocking.
-- **A debug build of firebird-wasm** (Engine): an engine build with source maps and assertions,
-  made in `mariuz/electric-firebird`, to find where the WebKit trap above happens.
+- ~~**A debug build of firebird-wasm**~~ (Engine). Done, for the WebKit trap above, on
+  electric-firebird's `debug-build` branch: `build.sh --debug` builds with assertions,
+  function names in stack traces and `SAFE_HEAP=2` (bounds-checked loads and stores), and
+  `FIREBIRD_WASM_DIR` builds the page on it.
+  - **Not `SAFE_HEAP=1`:** that level also stops on the misaligned access the engine makes as it
+    starts.
+  - **Checked so far:** it passes the browser test in Chromium and WebKit, and 60 WebKit page starts
+    here didn't trap.
+  - **Next:** run the **Engine hunt** workflow (it builds that engine, then starts page after page
+    and runs the co-op test again and again in WebKit on GitHub's runners), and read the stack of
+    any stop in its logs.
 - **Declined extras**, noted where they come up: random sound pitch, the OPL3's rhythm mode and
   4-operator channels, a frag limit and obituaries (none of them vanilla 1.9).
 

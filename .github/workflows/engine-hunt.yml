@@ -1,0 +1,138 @@
+name: Engine hunt
+
+# Looking for WebKit's occasional "Out of bounds memory access" (docs/ROADMAP.md, Engine) with a
+# debug engine: firebird-wasm built from electric-firebird with build.sh --debug (assertions,
+# function names in stack traces, every load and store bounds-checked), the page built on it
+# (FIREBIRD_WASM_DIR), then page after page started in the browser (scripts/engine-hunt.mjs) and
+# the co-op test run again and again. An engine that stops says where, in the logs this uploads.
+# Run by hand only: the engine's build alone takes the best part of an hour the first time.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: electric-firebird branch, tag or commit to build the debug engine from
+        default: debug-build
+      browser:
+        description: the browser to hunt in
+        default: webkit
+      rounds:
+        description: rounds of page starts (scripts/engine-hunt.mjs)
+        default: '60'
+      coop:
+        description: co-op test runs
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      BROWSER: ${{ inputs.browser }}
+      FIREBIRD_WASM_DIR: ${{ github.workspace }}/ef/packages/firebird-wasm/dist/wasm-debug
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: electric-firebird (${{ inputs.ref }})
+        uses: actions/checkout@v4
+        with:
+          repository: mariuz/electric-firebird
+          ref: ${{ inputs.ref }}
+          path: ef
+          submodules: true
+
+      - name: Its pinned Emscripten version and commit
+        id: ef
+        run: |
+          echo "emsdk=$(tr -d '[:space:]' < ef/packages/firebird-wasm/wasm/emsdk-version.txt)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git -C ef rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Emscripten toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            ef/third_party/emsdk/upstream
+            ef/third_party/emsdk/node
+            ef/third_party/emsdk/.emscripten
+          key: emsdk-${{ runner.os }}-${{ steps.ef.outputs.emsdk }}
+
+      - name: Cache the debug engine's build trees
+        uses: actions/cache@v4
+        with:
+          path: |
+            ef/packages/firebird-wasm/wasm/build-native-config
+            ef/packages/firebird-wasm/wasm/build-st-debug
+          key: engine-debug-${{ steps.ef.outputs.sha }}
+          restore-keys: engine-debug-
+
+      - name: Build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential cmake libicu-dev icu-devtools
+
+      - name: The debug engine (build.sh --variant single --debug)
+        run: |
+          set -euo pipefail
+          cd ef/third_party/emsdk
+          ./emsdk install "${{ steps.ef.outputs.emsdk }}"
+          ./emsdk activate "${{ steps.ef.outputs.emsdk }}"
+          source ./emsdk_env.sh
+          cd ../../packages/firebird-wasm/wasm
+          bash build.sh --variant single --debug
+          ls -l ../dist/wasm-debug
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Cache Freedoom
+        id: wad
+        uses: actions/cache@v4
+        with:
+          path: public/wads/
+          key: freedoom1-0.13.0-${{ hashFiles('scripts/fetch-wad.mjs') }}
+
+      - name: Fetch Freedoom
+        if: steps.wad.outputs.cache-hit != 'true'
+        run: npm run fetch-wad
+
+      - name: Install ${{ inputs.browser }}
+        run: npx playwright install --with-deps ${{ inputs.browser }}
+
+      - name: The page, on the debug engine
+        run: npm run build
+
+      - name: Page starts, two at a time
+        if: success() || failure()
+        run: node scripts/engine-hunt.mjs ${{ inputs.rounds }} 2 2>&1 | tee test-logs-hunt.txt
+
+      - name: Co-op, again and again
+        if: success() || failure()
+        run: |
+          mkdir -p hunt-logs
+          fails=0
+          for i in $(seq 1 ${{ inputs.coop }}); do
+            NO_BUILD=1 npm run test:coop > "hunt-logs/coop-$i.log" 2>&1 || fails=$((fails + 1))
+            echo "run $i: $(tail -n 1 hunt-logs/coop-$i.log)"
+          done
+          echo "$fails of ${{ inputs.coop }} co-op runs failed"
+
+      - name: What stopped, and where
+        if: success() || failure()
+        run: |
+          grep -h -B2 -A25 -E "Aborted|memory access|RuntimeError|unreachable|crashed" test-logs-hunt.txt hunt-logs/*.log || echo "no engine stopped"
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: engine-hunt-logs
+          path: |
+            test-logs-hunt.txt
+            hunt-logs/
+            test-logs/

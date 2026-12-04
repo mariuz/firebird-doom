@@ -54,6 +54,8 @@ node scripts/all-maps.mjs public/wads/freedoom2.wad  # every map (the WAD is an 
 npm run build              # dist/ (also writes dist/wads/freedoom-strings.json)
 npm run build -- --serve   # dev server (the desktop app's launch config "firebird-doom" uses it)
 npm run screenshots        # regenerates docs/screenshot-*.png and docs/screenshots.json
+FIREBIRD_WASM_DIR=../electric-firebird/packages/firebird-wasm/dist/wasm-debug npm run build   # the page on a debug engine (electric-firebird's build.sh --debug)
+node scripts/engine-hunt.mjs 30 2     # page starts, two at a time, until an engine stops (BROWSER=webkit): the Engine hunt workflow on CI
 ```
 
 Before every commit, run `npm run test:all`: the smoke test, weapons/specials/physics on **both** WADs, finale,
