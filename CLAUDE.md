@@ -102,6 +102,10 @@ attract` and commit `public/demos/`. All of them must pass; CI runs the same set
   for the page's life. That suits most of `game.sql`: recompiling it over a loaded map made a tic
   3.5× slower. A query that wants another plan pins it with `PLAN` (`THINKER_LIST`); an inline
   query timed in a bench is planned afresh, so time the procedure itself.
+  **A PSQL function call costs several µs** (a line-side test 12 µs as calls, 5 written out):
+  `createSchema` writes out `fx32`, `fx_mul` and `fx_of` where `game.sql` calls them
+  (`src/sql-inline.js`). A new one-line helper on a hot path can join its `MACROS`, if each
+  argument appears once in its body (`fx_div`, which branches, stays a call).
   Time things with `scripts/frame-bench.mjs`, `scripts/sql-profile.mjs` (a tic's parts timed
   inside the engine), or a WHILE loop in an `EXECUTE BLOCK` around one call (there's no profiler
   plugin in the WASM build; timing each call from JS measures mostly the round trip, ~0.8 ms in

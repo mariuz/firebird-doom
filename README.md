@@ -1680,6 +1680,17 @@ the thinkers, each state action – over a few hundred tics: monsters asleep loo
 (`THINKER_LIST`). It reads that from indexes now: 0.2 ms a tic, where a scan of every thing took
 0.7–1.6 ms. `node scripts/sight-bench.mjs MAP,MAP…` times a monster's sight check both ways.
 
+DOOM's fixed-point arithmetic is written as small PSQL functions: `fx32` (the 32-bit wrap),
+`fx_mul` (`FixedMul`) and `fx_of` (a map unit in 16.16). `game.sql` calls them about 500 times,
+and in Firebird a function call costs far more than the arithmetic in it: a line-side test took
+12 µs, and 5 with its helpers written out. So `createSchema` writes each call out as the
+expression it stands for before Firebird compiles the file (`src/sql-inline.js`). `game.sql`
+reads as before, and the arguments are cast to the parameters' types, as the call cast them.
+The game plays bit for bit the same: the `.lmp` demos keep step with vanilla as long as before,
+the title loop's demos keep their checksums, and the smoke test compares each expansion with its
+function on edge values. A tic went from 11.1 ms to 9.5 over E1M1–E1M3, and from 9.7 to 8.6
+over MAP01–MAP03.
+
 ## Credits
 
 * Engine: [Electric Firebird](https://github.com/mariuz/electric-firebird) (`firebird-wasm`, Apache-2.0)

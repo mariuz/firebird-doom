@@ -4,6 +4,7 @@
 // (scripts/sql-smoke.mjs), so CI exercises exactly the SQL the page runs.
 
 import { THING_TYPES, MOBJ_TYPE, SPAWN_STATE, ON_STATES } from './thinginfo.js';
+import { inlineFixedPoint } from './sql-inline.js';
 import { STATES, MOBJINFO, RNDTABLE, FINESINE, TANTOANGLE } from './states.js';
 
 // each thing type's eight states (spawn … raise), from its DOOM mobj type: by the
@@ -114,7 +115,8 @@ export async function insertRows(db, table, cols, rows) {
 
 export async function createSchema(db, sql) {
   await db.exec(sql.schema);
-  await db.exec(sql.game);
+  // (the fixed-point helpers written out where they're called: sql-inline.js)
+  await db.exec(inlineFixedPoint(sql.game));
   await db.exec(sql.render);
   // (rewind's snapshot tables, made from the tables as they now stand)
   await createRewind(db);

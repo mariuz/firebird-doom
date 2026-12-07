@@ -105,6 +105,12 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
   - **What that leaves open:** the trap may not happen on the debug engine, which is slower and
     compiled with other optimisations, or it may have gone with a newer WebKit (it was last seen on
     11 November). If it comes back, run the hunt again, with more rounds.
+  The fixed-point helpers are written out where they're called as `game.sql` loads
+  (`src/sql-inline.js`): a PSQL function call was most of their cost (a line-side test 12 µs as
+  nested calls, 5 written out). A tic of E1M1–E1M3 went 11.1 → 9.5 ms, and MAP01–MAP03 9.7 → 8.6,
+  alternate runs, the game bit for bit the same. Left on the player's move (2.3 ms a tic in that run, most
+  of it `P_SlideMove`'s three traces, each ~350 µs): DOOM tests a trace against a line's infinite
+  extension, so a box test can't cut the lines a trace considers without changing the game.
 - **Declined extras**, noted where they come up: random sound pitch, the OPL3's rhythm mode and
   4-operator channels, a frag limit and obituaries (none of them vanilla 1.9).
 

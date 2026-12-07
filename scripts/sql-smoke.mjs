@@ -10,6 +10,7 @@ import { FirebirdBrowser, DirectTransport } from 'firebird-wasm/browser';
 import { Wad } from '../src/wad.js';
 import { createSchema, loadResources, loadMap } from '../src/loader.js';
 import { expandWalls, visplaneMarks } from '../src/renderer.js';
+import { inlineFixedPoint } from '../src/sql-inline.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const wadPath = process.env.WAD ?? path.join(root, 'public/wads/freedoom1.wad');
@@ -187,6 +188,31 @@ if (door) {
   assert(c > door.CEIL_H + 32, `USE opened a door (ceiling ${door.CEIL_H} → ${c})`);
   const snd = (await db.query("SELECT COUNT(*) n FROM sound_events WHERE sound IN ('DSDOROPN', 'DSBDOPN') AND x IS NOT NULL")).rows[0].N;
   assert(snd > 0, 'the door queued a positional opening sound');
+}
+
+// the fixed-point helpers written out where game.sql calls them (sql-inline.js): each expansion
+// gives what the function gives, on values round the 32-bit wrap, negative, fractional, NULL –
+// a query sent here isn't expanded, so the functions themselves are the reference
+{
+  const vals = [0, 1, -1, 65536, -65536, 2147483647, -2147483648, 2147483648, 4294967295, 123456789, -987654321, 3000000000, -3000000000];
+  const dbl = [0, 0.5, -0.5, 1.4999999, -1.5, 1234.567, -0.00001, 32767.99998, null];
+  const cases = [];
+  for (const a of vals) cases.push(['fx32', [a]]);
+  for (const a of vals.slice(0, 9)) for (const b of vals.slice(0, 9)) cases.push(['fx_mul', [a, b]]);
+  for (const d of dbl) cases.push(['fx_of', [d]]);
+  cases.push(['fx32', [null]], ['fx_mul', [5, null]]);
+  const lit = (v) => (v === null ? 'NULL' : String(v));
+  let differ = [];
+  for (const [fn, args] of cases) {
+    const call = `${fn}(${args.map(lit).join(', ')})`;
+    const r = (await db.query(`SELECT ${call} f, ${inlineFixedPoint(call)} e FROM rdb$database`)).rows[0];
+    if (String(r.F) !== String(r.E)) differ.push(`${call}: ${r.F} vs ${r.E}`);
+  }
+  const text = "x = fx32(a); -- fx32(b)\n/* fx_mul(c, d) */ s = 'fx_of(e)';\nCREATE OR ALTER FUNCTION fx32 (a BIGINT)";
+  const t = inlineFixedPoint(text);
+  const untouched = t.includes('-- fx32(b)') && t.includes('/* fx_mul(c, d) */') && t.includes("'fx_of(e)'") && t.includes('FUNCTION fx32 (a BIGINT)') && !t.startsWith('x = fx32(');
+  assert(!differ.length && untouched,
+    `the fixed-point helpers written out (sql-inline.js) give what the functions give on all ${cases.length} cases, and comments, strings and definitions are left as they are${differ.length ? `: ${differ.slice(0, 3).join('; ')}` : ''}`);
 }
 
 await db.close();
