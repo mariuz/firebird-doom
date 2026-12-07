@@ -814,7 +814,9 @@ simulation over, and a yardstick measures how far into each demo the port stays 
     nothing more: 18.8 → 14.5 ms, and 12.4 → 9.5 on MAP01–MAP04, alternate runs, the same slices
     (the smoke test holds it to `RENDER_WALLS`).
   What's left is the work itself: the BSP walk and column projection ~9 ms, and the sort and clip
-  ~2 ms. `DOOM_TIC` was halved by keying the BLOCKMAP by cell (10 ms
+  ~2 ms. Tried after it and not kept, in the BSP walk's column loop: a seg's fixed opening set
+  once rather than every column, about 4% and within the noise; and jumping to the next
+  uncovered column with `POSITION`'s start position, 5% slower than testing each. `DOOM_TIC` was halved by keying the BLOCKMAP by cell (10 ms
   on average over E1M1–E1M3 and E2M2, from 22). Tried and measured no better: shaving statements
   off the per-column loop (the cost is per row, not per statement), folding the clipping into the
   BSP pass with per-column clip strings (`OVERLAY`/`SUBSTRING` cost more than the layer they
