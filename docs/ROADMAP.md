@@ -10,9 +10,8 @@ The vanilla features are all done, including those a second pass through `g_game
 `d_main.c` and `m_misc.c` found missing. What's left is engineering, two steps toward exact
 fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players around the game:
 
-- **Performance** of `FRAME_WALLS` (Rendering): ~21 ms a frame under Node (from ~26), ~23 in the
-  page with `firebird-wasm` 0.14's binary results (from ~26 on 0.7.0), nothing at all
-  while standing still. The plan's three steps are done or measured out; what's left is the
+- **Performance** of `FRAME_WALLS` (Rendering): ~14.5 ms a frame under Node over E1M1–E1M3 and
+  E2M2 (from ~26; ~18.8 before `RENDER_WALLS_SEEN`, below), nothing at all while standing still. The plan's three steps are done or measured out; what's left is the
   engine's own work (~17 ms: the BSP walk, the projection, the clip), with the ideas tried
   written there.
 - **Deploy the relay** (Multiplayer): `worker/relay.js` is written and tested (room codes, TURN
@@ -808,8 +807,14 @@ simulation over, and a yardstick measures how far into each demo the port stays 
     26.4 ms, `DOOM_TIC` 16.2 against 17.2, 22.1 frames a second against 20.3 (the Worker's
     `postMessage` of a JSON string and its parse were the bigger part). Under Node, with no
     Worker, it saves ~0.6 ms on 1,100 rows and the frame bench can't see it.
-  What's left is the work itself: the BSP walk and column projection ~10–11 ms, and
-  `RENDER_WALLS`' sort and clip ~3 ms. `DOOM_TIC` was halved by keying the BLOCKMAP by cell (10 ms
+  - ~~(d)~~ Done: timed stage by stage (E1M1–E1M3 and E2M2), a frame's walls were the BSP walk
+    and projection 9.1 ms, the sort 0.5, `RENDER_WALLS`' loop 6.8 and handing the rows over 1.8.
+    Most of that loop was the visplane rows it worked out for every slice. `FRAME_WALLS` never
+    sends them, and the browser works them out again. `RENDER_WALLS_SEEN` clips the same and
+    nothing more: 18.8 → 14.5 ms, and 12.4 → 9.5 on MAP01–MAP04, alternate runs, the same slices
+    (the smoke test holds it to `RENDER_WALLS`).
+  What's left is the work itself: the BSP walk and column projection ~9 ms, and the sort and clip
+  ~2 ms. `DOOM_TIC` was halved by keying the BLOCKMAP by cell (10 ms
   on average over E1M1–E1M3 and E2M2, from 22). Tried and measured no better: shaving statements
   off the per-column loop (the cost is per row, not per statement), folding the clipping into the
   BSP pass with per-column clip strings (`OVERLAY`/`SUBSTRING` cost more than the layer they

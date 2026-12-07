@@ -576,6 +576,42 @@ BEGIN
   IF (use_bsp = 1) THEN CLOSE bsp; ELSE CLOSE brute;
 END^
 
+-- What FRAME_WALLS sends: RENDER_WALLS' clipping and nothing else – the same slices in the same
+-- order, the five values the browser takes. RENDER_WALLS works out the visplane rows for every
+-- slice too (c_top … f_bot), which the browser works out again (visplaneMarks), and that
+-- arithmetic was a third of a frame's walls: 18.1 → 13.7 ms a frame over E1M1–E1M3 and E2M2
+-- (scripts/frame-bench.mjs). RENDER_WALLS stays for FRAME_VISPLANES and as the reference the smoke
+-- test holds this to. (The BSP walk only: RENDER_SLICES, the brute-force generator, is for checking.)
+CREATE OR ALTER PROCEDURE render_walls_seen
+RETURNS (col INTEGER, depth DOUBLE PRECISION, u DOUBLE PRECISION, line_id INTEGER, back_view SMALLINT)
+AS
+DECLARE last_col INTEGER = -1;
+DECLARE open_top DOUBLE PRECISION;
+DECLARE open_bot DOUBLE PRECISION;
+DECLARE clip_top DOUBLE PRECISION;
+DECLARE clip_bot DOUBLE PRECISION;
+BEGIN
+  FOR SELECT col, depth, u, line_id, back_view, open_top, open_bot
+        FROM render_slices_bsp ORDER BY col, depth
+        INTO col, depth, u, line_id, back_view, open_top, open_bot
+  DO
+  BEGIN
+    IF (col <> last_col) THEN
+    BEGIN
+      last_col = col;
+      clip_top = 0;
+      clip_bot = 1e9;
+    END
+    -- (the window still open: this slice is seen, and narrows the window for those behind)
+    IF (clip_top < clip_bot) THEN
+    BEGIN
+      SUSPEND;
+      clip_top = MAXVALUE(clip_top, open_top);
+      clip_bot = MINVALUE(clip_bot, open_bot);
+    END
+  END
+END^
+
 SET TERM ; ^
 
 -- What the browser is sent: five values a slice – which column, how deep,
@@ -587,7 +623,7 @@ SET TERM ; ^
 -- expandWalls and visplaneMarks in renderer.js do it; the smoke test holds
 -- them to RENDER_WALLS, slice by slice.
 CREATE OR ALTER VIEW frame_walls AS
-SELECT col, depth, u, line_id, back_view FROM render_walls;
+SELECT col, depth, u, line_id, back_view FROM render_walls_seen;
 
 -- The same clipping, stated declaratively: running MAX/MIN window aggregates
 -- over everything in front. Equivalent to FRAME_WALLS (the smoke test checks)

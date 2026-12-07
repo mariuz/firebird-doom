@@ -68,7 +68,7 @@ through DuckDB-WASM). This one is graphical, plays real DOOM maps, and runs Fire
 | `P_TouchSpecialThing` | `TOUCH_SPECIALS`, from `CHECK_POSITION_FX` at each spot a move tries |
 | light flashes, strobes, glows | `LIGHTS_THINK` |
 | `R_RenderBSPNode`, `R_CheckBBox`, `R_ClipSolidWallSegment` (solidsegs) | `RENDER_SLICES_BSP` ([sql/render.sql](sql/render.sql)) |
-| `r_segs.c` clip arrays, `markceiling` / `markfloor` | `RENDER_WALLS` / `FRAME_WALLS` (or `FRAME_WALLS_WINDOWED`) |
+| `r_segs.c` clip arrays, `markceiling` / `markfloor` | `RENDER_WALLS` / `FRAME_WALLS` (`RENDER_WALLS_SEEN`; or `FRAME_WALLS_WINDOWED`) |
 | `r_plane.c` visplanes: `R_FindPlane`, `R_CheckPlane`, `R_MakeSpans`, `R_MapPlane` | `c_top`/`c_bot`/`f_top`/`f_bot` per slice, `FRAME_VISPLANES`; spans in [src/renderer.js](src/renderer.js) |
 | `I_SetPalette` / `I_FinishUpdate`: palette indices to colours | [src/present.js](src/present.js): WebGL palette shader, Canvas 2D fallback |
 | `r_things.c`, `R_DrawFuzzColumn` (`MF_SHADOW`) | `RENDER_SPRITES` / `FRAME_SPRITES` (its `fuzz` column); fuzz in [src/renderer.js](src/renderer.js) |
@@ -124,6 +124,13 @@ order. The smoke test holds them to `RENDER_WALLS` value for value, and a check 
 of both WADs, 1,020 views and 964,338 slices, found no difference. Sending five values instead
 of fourteen took `FRAME_WALLS` from about 25.6 to 21.6 ms (E1M1–E1M3 and E2M2, 32 views).
 Firebird still decides what's visible: which slices, how deep, and which texture column.
+
+The procedure behind `FRAME_WALLS` is `RENDER_WALLS_SEEN`. It does `RENDER_WALLS`' clipping and
+nothing more. `RENDER_WALLS` also worked out every slice's visplane rows, which the browser works
+out again, and timed stage by stage that arithmetic was a third of the walls' cost. Without it,
+`node scripts/frame-bench.mjs` puts a frame's walls at 14.5 ms instead of 18.8 on E1M1–E1M3 and
+E2M2, and 9.5 instead of 12.4 on MAP01–MAP04 (alternate runs). `RENDER_WALLS` stays: the smoke
+test holds the new procedure to it slice by slice, and `FRAME_VISPLANES` reads it.
 
 `FRAME_WALLS` depends only on the view and the sectors' heights; the rest it reads is the map's
 own. So while you stand still and no door or lift moves, the page draws its last answer again
