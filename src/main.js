@@ -1212,7 +1212,16 @@ async function rejoinGuest(pid, link) {
 /** (host) a guest's reply: the link, as player 2, 3 or 4 */
 async function hostAccept(reply) {
   netPanel('Connecting…');
-  const link = await lobby.invite.accept(reply);
+  let link;
+  try {
+    link = await lobby.invite.accept(reply);
+  } catch (err) {
+    // (it never opened: this invite is spent, and a new one can be made)
+    Object.assign(lobby, { invite: null, room: null });
+    $('net-out').value = '';
+    netPanel(`The connection to player ${lobby.rejoin ?? lobby.links.length + 2} didn't open (${err.message}). Make a new invite and try again.`);
+    return;
+  }
   lobby.invite = null;
   lobby.room = null;
   if (net && lobby.rejoin) { await rejoinGuest(lobby.rejoin, link); return; }
@@ -1291,7 +1300,16 @@ $('net-connect').addEventListener('click', async () => {
         $('net-out').value = reply;
         netPanel('Send the reply above to the host, and wait for them to connect and start.');
       }
-      const l = await link;
+      let l;
+      try {
+        l = await link;
+      } catch (err) {
+        // (it never opened: Join again, with the host's new invite)
+        Object.assign(lobby, { role: null, replied: false });
+        $('net-out').value = '';
+        netPanel(`The connection to the host didn't open (${err.message}). Ask the host for a new invite and join again.`);
+        return;
+      }
       lobby.guest = l;
       netPanel(`Connected. Waiting for the host to start (load the same WAD: ${$('wadname').textContent}).`);
       const held = [];
@@ -2085,6 +2103,20 @@ async function boot() {
       // a .lmp (its bytes), as the Load… button plays one
       playLmp: (bytes, name) => playLmp(Uint8Array.from(bytes), name),
       get chat() { return net && { on: net.chat.on, line: net.chat.line.text, queued: net.chat.queue.length }; },
+      // (for the co-op test: a connection that never opens is given up after OPEN_TIMEOUT, on
+      // both sides – here after MS, a guest whose host never answers, and a host whose guest has gone)
+      async openTimeoutCheck(ms) {
+        const said = async (p) => { try { await p; return 'opened'; } catch (err) { return err.message; } };
+        const lonely = await createInvite({ openTimeout: ms });
+        const { link } = await acceptInvite(lonely.code, { openTimeout: ms });
+        const guest = await said(link);
+        lonely.cancel();
+        const host = await createInvite({ openTimeout: ms });
+        // (a guest that answers, then gives up at once and closes: its reply leads nowhere)
+        const gone = await acceptInvite(host.code, { openTimeout: 1 });
+        await said(gone.link);
+        return { guest, host: await said(host.accept(gone.reply)) };
+      },
       get net() { return net && { me: net.me, host: net.ls.hostId, links: net.ls.reachable().sort(), players: net.players, deathmatch: net.deathmatch, timer: net.timer, nomonsters: net.nomonsters, respawn: net.respawn, fast: net.fast, tic: net.ls.executed, error: net.ls.error, sums: Object.fromEntries(net.sums), paused: net.paused }; },
       // a slot's save, for tests: its name, map and the game it holds
       saveRecord: (slot) => saves.get(`${wadKey}|${slot}`),

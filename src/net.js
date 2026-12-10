@@ -387,10 +387,29 @@ const opened = (ch) => new Promise((resolve, reject) => {
 });
 
 /**
+ * How long a connection may take to open before it's given up: ICE that finds no way through
+ * never says so, and the panel would wait for ever (WebKit on CI, now and then). Firefox on a busy
+ * CI runner has taken over 30 s to connect, so a minute.
+ */
+export const OPEN_TIMEOUT = 60000;
+
+/** P, or a rejection once MS have gone by first – the connection PC closed then */
+function within(p, ms, pc) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      try { pc.close(); } catch { /* gone */ }
+      reject(new Error(`the connection didn't open in ${Math.round(ms / 1000)} s`));
+    }, ms);
+  });
+  return Promise.race([p.finally(() => clearTimeout(timer)), late]);
+}
+
+/**
  * The host's side: an invite code for one guest, and accept(reply) to finish
  * the handshake with their reply code. accept resolves to a link once open.
  */
-export async function createInvite({ iceServers = ICE } = {}) {
+export async function createInvite({ iceServers = ICE, openTimeout = OPEN_TIMEOUT } = {}) {
   const pc = new RTCPeerConnection({ iceServers });
   const ch = pc.createDataChannel('doom', { ordered: true });
   await pc.setLocalDescription(await pc.createOffer());
@@ -401,7 +420,7 @@ export async function createInvite({ iceServers = ICE } = {}) {
       const r = decode(reply);
       if (r.v !== NET_VERSION || !r.sdp) throw new Error('not a reply code from this game');
       await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
-      await opened(ch);
+      await within(opened(ch), openTimeout, pc);
       return wrap(pc, ch);
     },
     cancel() { pc.close(); },
@@ -409,7 +428,7 @@ export async function createInvite({ iceServers = ICE } = {}) {
 }
 
 /** The guest's side: from the host's invite code, a reply code; link resolves once open. */
-export async function acceptInvite(invite, { iceServers = ICE } = {}) {
+export async function acceptInvite(invite, { iceServers = ICE, openTimeout = OPEN_TIMEOUT } = {}) {
   const o = decode(invite);
   if (o.v !== NET_VERSION || !o.sdp) throw new Error('not an invite code from this game');
   const pc = new RTCPeerConnection({ iceServers });
@@ -419,6 +438,7 @@ export async function acceptInvite(invite, { iceServers = ICE } = {}) {
   await gathered(pc);
   return {
     reply: encode({ v: NET_VERSION, sdp: pc.localDescription.sdp }),
-    link: channel.then(async (ch) => { await opened(ch); return wrap(pc, ch); }),
+    // (the host's channel arriving and opening, or a rejection after OPEN_TIMEOUT)
+    link: within(channel.then(async (ch) => { await opened(ch); return wrap(pc, ch); }), openTimeout, pc),
   };
 }

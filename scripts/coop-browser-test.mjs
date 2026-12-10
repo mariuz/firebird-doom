@@ -83,22 +83,49 @@ try {
   const value = (page, id) => page.evaluate((i) => document.getElementById(i).value, id);
   const status = (page) => page.evaluate(() => document.getElementById('net-status').textContent);
 
-  // the handshake: invite → reply → connect
-  await host.click('#net-host');
-  await until(host, () => document.getElementById('net-out').value.length > 50);
-  const invite = await value(host, 'net-out');
-  await guest.click('#net-join');
-  await guest.fill('#net-in', invite);
-  await guest.click('#net-connect');
-  await until(guest, () => document.getElementById('net-out').value.length > 50);
-  const reply = await value(guest, 'net-out');
-  assert(invite !== reply && /^[A-Za-z0-9+/=]+$/.test(invite + reply), `the invite and the reply are codes to copy and paste (${invite.length} and ${reply.length} characters)`);
-  await host.fill('#net-in', reply);
-  await host.click('#net-connect');
-  // (a WebRTC connection can take a while on a loaded machine: Firefox in CI took over 30 s)
-  await until(host, () => /^2 players/.test(document.getElementById('net-status').textContent), null, 120000);
-  await until(guest, () => /^Connected/.test(document.getElementById('net-status').textContent), null, 120000);
-  assert(true, `connected: the host says "${(await status(host)).slice(0, 40)}…", the guest "${(await status(guest)).slice(0, 40)}…"`);
+  // the handshake: invite → reply → connect, as the HOST page's player N. A connection that doesn't
+  // open in a minute is given up on both pages, which say so (OPEN_TIMEOUT in net.js: WebKit on CI,
+  // now and then); then a new invite, once, as a player would, and the test says so
+  const handshake = async (h, g, n) => {
+    for (let attempt = 1; ; attempt++) {
+      await h.evaluate(() => document.getElementById('net-host').click());
+      await until(h, () => document.getElementById('net-out').value.length > 50);
+      const invite = await value(h, 'net-out');
+      await g.evaluate(() => document.getElementById('net-join').click());
+      await g.fill('#net-in', invite);
+      await g.evaluate(() => document.getElementById('net-connect').click());
+      await until(g, () => document.getElementById('net-out').value.length > 50);
+      const reply = await value(g, 'net-out');
+      await h.fill('#net-in', reply);
+      await h.evaluate(() => document.getElementById('net-connect').click());
+      // (a WebRTC connection can take a while on a loaded machine: Firefox in CI took over 30 s)
+      const opened = (k) => new RegExp(`^${k} players`).test(document.getElementById('net-status').textContent);
+      const gaveUp = () => /didn't open/.test(document.getElementById('net-status').textContent);
+      await until(h, (k) => new RegExp(`^${k} players`).test(document.getElementById('net-status').textContent)
+        || /didn't open/.test(document.getElementById('net-status').textContent), n, 150000);
+      const ok = await h.evaluate(opened, n);
+      if (ok) {
+        await until(g, () => /^Connected/.test(document.getElementById('net-status').textContent), null, 120000);
+        return { invite, reply, attempt };
+      }
+      const why = [await status(h), await g.evaluate(() => document.getElementById('net-status').textContent)];
+      if (attempt === 2 || !(await h.evaluate(gaveUp))) throw new Error(`player ${n}'s connection didn't open, twice: ${why.join(' / ')}`);
+      console.log(`WARNING: player ${n}'s connection didn't open, and both pages said so ("${why[0]}" / "${why[1]}"): a new invite`);
+      await until(g, () => /didn't open|^Paste|^Making/.test(document.getElementById('net-status').textContent)
+        || !document.getElementById('net-join').disabled, null, 90000).catch(() => {});
+    }
+  };
+  // a connection that never opens is given up, both ways, with the time it waited (here 2 s; a minute
+  // in the game): a guest whose host never answers, a host whose guest has gone
+  const t0 = Date.now();
+  const gaveUp = await host.evaluate(() => window.doom.openTimeoutCheck(2000));
+  const waited = (Date.now() - t0) / 1000;
+  assert(/didn't open in 2 s/.test(gaveUp.guest) && /didn't open in 2 s/.test(gaveUp.host) && waited >= 4 && waited < 30,
+    `a connection that never opens is given up: the guest's "${gaveUp.guest}", the host's "${gaveUp.host}" (${waited.toFixed(1)} s for both)`);
+  const first = await handshake(host, guest, 2);
+  assert(first.invite !== first.reply && /^[A-Za-z0-9+/=]+$/.test(first.invite + first.reply),
+    `the invite and the reply are codes to copy and paste (${first.invite.length} and ${first.reply.length} characters)`);
+  assert(true, `connected: the host says "${(await status(host)).slice(0, 40)}…", the guest "${(await status(guest)).slice(0, 40)}…"${first.attempt > 1 ? ' (at the second invite)' : ''}`);
 
   // Start: both into the host's map, the host player 1 and the guest player 2
   const mapName = await value(host, 'map');
@@ -445,18 +472,7 @@ try {
   await host.selectOption('#net-mode', '0');
   // (-nomonsters: nothing but the guests' own keys moves anyone in this one)
   await host.evaluate(() => { for (const [o, on] of [['nomonsters', true], ['respawn', false], ['fast', false]]) document.getElementById(`net-${o}`).checked = on; });
-  const join = async (g, n) => {
-    await host.evaluate(() => document.getElementById('net-host').click());
-    await until(host, () => document.getElementById('net-out').value.length > 50);
-    await g.evaluate(() => document.getElementById('net-join').click());
-    await g.fill('#net-in', await value(host, 'net-out'));
-    await g.evaluate(() => document.getElementById('net-connect').click());
-    await until(g, () => document.getElementById('net-out').value.length > 50);
-    await host.fill('#net-in', await value(g, 'net-out'));
-    await host.evaluate(() => document.getElementById('net-connect').click());
-    await until(host, (k) => document.getElementById('net-status').textContent.startsWith(`${k} players`), n, 30000);
-    await until(g, () => /^Connected/.test(document.getElementById('net-status').textContent), null, 120000);
-  };
+  const join = (g, n) => handshake(host, g, n);
   for (const [g, n] of [[guest, 2], [g3, 3], [g4, 4]]) await join(g, n);
   await host.evaluate(() => document.getElementById('net-start').click());
   for (const pg of four) await until(pg, () => window.doom.net?.tic > 10 && window.doom.screen === 'level' && !window.doom.melting);

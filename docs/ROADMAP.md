@@ -27,6 +27,14 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
   starting, before the title (a rerun passed). On 11 November a WebKit page process crashed outright ("Target crashed") in the browser test's command-line section, a load after `?warp`; a rerun passed. A source-mapped build of `firebird-embedded-st` would
   say where; it may be WebKit's or the engine's. Both page tests reload such a page once, with a
   warning.
+  - **More often:** WebKit's first co-op connection sometimes never opens: the host waits at
+    "Connecting…" while the guest has sent its reply. It was 5 of the last 40 Browsers runs (to
+    10 December), against two engine traps. It can't be reproduced in this container, where WebKit
+    connects no WebRTC at all.
+  - **What the page does now:** both sides give up after a minute (`OPEN_TIMEOUT`) and say so,
+    which a player can act on.
+  - **What the test does now:** it makes a new invite once, with a warning.
+  - **Still open:** why it hangs (ICE candidates on the CI runner?).
 - **Safari itself, pointer lock and touch** (Tooling): Firefox and WebKit are in CI now; a manual
   pass on a Mac and an iPhone would cover what headless engines can't.
 - **Original `.lmp` demos** (Simulation): playing id's and the community's demos needs the frame

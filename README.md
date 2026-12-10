@@ -1033,6 +1033,13 @@ draw for their start (`P_SpawnMapThing` passes over a player not in the game), a
 intermission leaves them out too: co-op's screen has no row for them, deathmatch's matrix no
 numbers, and nobody's frags of them count (`WI_fragSum`). If they come back there, they start at
 their own start with the pistol, as a player reborn does (`G_DoReborn`).
+A connection that doesn't open within a minute is given up on both sides. ICE that finds no way
+through never says so, and the panel used to wait at "Connecting…" for ever, with the guest's Join
+button greyed out. Now the host's panel says the connection to player 2 didn't open and offers a
+new invite, and the guest's says to ask for one and join again (`OPEN_TIMEOUT` in `src/net.js`;
+a minute because Firefox on a busy CI runner has taken over 30 s). The co-op test checks both
+sides give up, with a 2-second limit. When a handshake does fail (WebKit on CI, now and then), it
+makes a new invite once, as a player would, and prints a warning.
 `npm run test:netgame` plays two players in one database, two peers through a
 pretend network that delivers late and out of order, and four peers through the host. `npm run test:coop` connects two real pages
 over WebRTC, with the codes swapped through the panel, and plays them in lockstep through a level
