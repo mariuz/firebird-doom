@@ -34,7 +34,9 @@ fidelity (DOOM's frame tables, then its `.lmp` demos), and things for players ar
   - **What the page does now:** both sides give up after a minute (`OPEN_TIMEOUT`) and say so,
     which a player can act on.
   - **What the test does now:** it makes a new invite once, with a warning.
-  - **Still open:** why it hangs (ICE candidates on the CI runner?).
+  - **Still open:** why it hangs. The give-up message now carries `connectionReport`: ICE's and
+    the connection's states, and each side's candidates by type. So the co-op test's warning on CI
+    will say what a hung connection was waiting for.
 - **Safari itself, pointer lock and touch** (Tooling): Firefox and WebKit are in CI now; a manual
   pass on a Mac and an iPhone would cover what headless engines can't.
 - **Original `.lmp` demos** (Simulation): playing id's and the community's demos needs the frame

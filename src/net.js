@@ -393,13 +393,37 @@ const opened = (ch) => new Promise((resolve, reject) => {
  */
 export const OPEN_TIMEOUT = 60000;
 
-/** P, or a rejection once MS have gone by first – the connection PC closed then */
+/**
+ * Where a connection that never opened had got to, for the message that says so: ICE's and the
+ * connection's states, and each side's candidates by type (host – with how many are mDNS .local
+ * names –, srflx from STUN, relay from TURN). What WebKit's occasional hang on CI is waiting for
+ * shows here (docs/ROADMAP.md, Engine).
+ */
+export function connectionReport(pc) {
+  const kinds = (sdp) => {
+    const c = { host: 0, mdns: 0, srflx: 0, prflx: 0, relay: 0 };
+    for (const line of String(sdp ?? '').split(/\r?\n/)) {
+      const m = /^a=candidate:\S+ \d+ \S+ \d+ (\S+) \d+ typ (\w+)/.exec(line);
+      if (!m) continue;
+      c[m[2]] = (c[m[2]] ?? 0) + 1;
+      if (m[2] === 'host' && m[1].endsWith('.local')) c.mdns++;
+    }
+    const parts = ['host', 'srflx', 'prflx', 'relay'].filter((k) => c[k]).map((k) => `${c[k]} ${k}${k === 'host' && c.mdns ? ` (${c.mdns} mDNS)` : ''}`);
+    return parts.length ? parts.join(', ') : 'none';
+  };
+  return `ICE ${pc.iceConnectionState}, gathering ${pc.iceGatheringState}, connection ${pc.connectionState}; `
+    + `our candidates: ${kinds(pc.localDescription?.sdp)}; theirs: ${kinds(pc.remoteDescription?.sdp)}`;
+}
+
+/** P, or a rejection once MS have gone by first – the connection PC closed then, where it had got to said */
 function within(p, ms, pc) {
   let timer;
   const late = new Promise((_, reject) => {
     timer = setTimeout(() => {
+      let report = '';
+      try { report = connectionReport(pc); } catch { /* (no report: the message without it) */ }
       try { pc.close(); } catch { /* gone */ }
-      reject(new Error(`the connection didn't open in ${Math.round(ms / 1000)} s`));
+      reject(new Error(`the connection didn't open in ${Math.round(ms / 1000)} s${report ? ` (${report})` : ''}`));
     }, ms);
   });
   return Promise.race([p.finally(() => clearTimeout(timer)), late]);

@@ -120,7 +120,9 @@ try {
   const t0 = Date.now();
   const gaveUp = await host.evaluate(() => window.doom.openTimeoutCheck(2000));
   const waited = (Date.now() - t0) / 1000;
-  assert(/didn't open in 2 s/.test(gaveUp.guest) && /didn't open in 2 s/.test(gaveUp.host) && waited >= 4 && waited < 30,
+  // (and says where it had got to: ICE's state and each side's candidates, for WebKit's hang on CI)
+  assert(/didn't open in 2 s \(ICE \w+, gathering \w+, connection \w+; our candidates: .+; theirs: .+\)/.test(gaveUp.guest)
+      && /didn't open in 2 s \(ICE /.test(gaveUp.host) && waited >= 4 && waited < 30,
     `a connection that never opens is given up: the guest's "${gaveUp.guest}", the host's "${gaveUp.host}" (${waited.toFixed(1)} s for both)`);
   const first = await handshake(host, guest, 2);
   assert(first.invite !== first.reply && /^[A-Za-z0-9+/=]+$/.test(first.invite + first.reply),

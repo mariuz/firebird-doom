@@ -10,7 +10,7 @@ import { FirebirdBrowser, DirectTransport } from 'firebird-wasm/browser';
 import { Wad } from '../src/wad.js';
 import { createSchema, loadResources, loadMap } from '../src/loader.js';
 import { captureGame } from '../src/savegame.js';
-import { Lockstep } from '../src/net.js';
+import { Lockstep, connectionReport } from '../src/net.js';
 import { Chat, chatStrings, HU_BROADCAST } from '../src/chat.js';
 import { TRANSLATIONS } from '../src/renderer.js';
 
@@ -416,6 +416,19 @@ assert(a === b, `two players' 120 tics of commands, played twice from the same s
   assert(k >= 60 && tail.every((r) => JSON.stringify(r.slice(0, k)) === JSON.stringify(tail[0].slice(0, k))) && left.every((p) => p.ls.hostId === 1 && !p.ls.error)
       && tail[0].slice(5, k).every((t) => t.cmds[1] === null),
     `…and when player 2 says goodbye, player 1 takes over again: the three run the same ${k} tics, player 2's command null`);
+}
+
+// a connection that never opened says where it had got to (connectionReport): ICE's states, and
+// each side's candidates by type from its session description, mDNS host names counted
+{
+  const sdp = 'v=0\r\na=candidate:1 1 udp 2122260223 4f2c-11.local 50000 typ host generation 0\r\n'
+    + 'a=candidate:2 1 udp 2122194687 192.168.1.4 50001 typ host generation 0\r\n'
+    + 'a=candidate:3 1 udp 1686052607 203.0.113.5 50000 typ srflx raddr 0.0.0.0 rport 0\r\n'
+    + 'a=candidate:4 1 udp 41885439 198.51.100.7 3478 typ relay raddr 203.0.113.5 rport 50000\r\n';
+  const said = connectionReport({ iceConnectionState: 'checking', iceGatheringState: 'complete', connectionState: 'connecting',
+    localDescription: { sdp }, remoteDescription: { sdp: 'v=0\r\n' } });
+  assert(said === 'ICE checking, gathering complete, connection connecting; our candidates: 2 host (1 mDNS), 1 srflx, 1 relay; theirs: none',
+    `a connection that never opened says where it had got to: "${said}"`);
 }
 
 // a player out of the game (no command this tic): out of PLAYERINGAME, not looked for

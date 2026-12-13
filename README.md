@@ -1037,7 +1037,9 @@ A connection that doesn't open within a minute is given up on both sides. ICE th
 through never says so, and the panel used to wait at "Connecting…" for ever, with the guest's Join
 button greyed out. Now the host's panel says the connection to player 2 didn't open and offers a
 new invite, and the guest's says to ask for one and join again (`OPEN_TIMEOUT` in `src/net.js`;
-a minute because Firefox on a busy CI runner has taken over 30 s). The co-op test checks both
+a minute because Firefox on a busy CI runner has taken over 30 s). The message says where the
+connection had got to (`connectionReport`): ICE's and the connection's states, and each side's
+candidates by type (host, mDNS, STUN's srflx, TURN's relay). The co-op test checks both
 sides give up, with a 2-second limit. When a handshake does fail (WebKit on CI, now and then), it
 makes a new invite once, as a player would, and prints a warning.
 `npm run test:netgame` plays two players in one database, two peers through a
