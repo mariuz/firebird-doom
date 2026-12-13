@@ -102,6 +102,34 @@ let demoPlayer = null;              // …or played back
 let demoNet = null;                 // a netgame's .lmp playing: { players, deathmatch, me } (no network: its ticcmds are all there)
 /** whose eyes: the netgame's consoleplayer, a netgame demo's, or player 1 */
 const viewer = () => net?.me ?? demoNet?.me ?? 1;
+// G_Responder's spy key (F12): displayplayer, whose eyes the view is through, when not the
+// console player's own (null). The status bar, the automap, the messages and the sound stay the
+// console player's, as DOOM's do (ST_Start, AM_initVariables, HU_Start: players[consoleplayer])
+let displayPlayer = null;
+let lastView = null;                // where the last frame's view was from ({ player, x, y, angle }), for doom.view
+/** the view's player: displayplayer */
+const shownPlayer = () => displayPlayer ?? viewer();
+/** displayplayer, written where the renderer reads it (VIEWCFG.VIEW_ID), or the console player's again */
+function setDisplayPlayer(p) {
+  displayPlayer = p && p !== viewer() ? p : null;
+  return db?.exec(`UPDATE viewcfg SET view_id = ${displayPlayer ?? 'NULL'} WHERE id = 1`);
+}
+/**
+ * F12, G_Responder's spy mode: in a level, in co-op or while a demo of your own plays (singledemo:
+ * not the title loop's), the next player in the game, round from 4 to 1, until it's you again.
+ * Not vanilla's to say anything: it doesn't.
+ */
+function spyNext() {
+  const ng = net ?? demoNet;
+  if (!hud || title || intermission || finale) return;          // (gamestate == GS_LEVEL)
+  if (ng?.deathmatch && !(demoPlayer && !attract)) return;        // (singledemo || !deathmatch)
+  const me = viewer();
+  const players = ng?.players ?? 1;
+  const out = net?.out ?? new Set();
+  let p = shownPlayer();
+  do p = (p % 4) + 1; while ((p > players || out.has(p)) && p !== me);   // (!playeringame[displayplayer])
+  setDisplayPlayer(p);
+}
 let lastDemo = null;                // the last one recorded or loaded, for Play and Download
 let gameSkill = 0;                  // gameskill: the game's, kept from level to level (0: none yet)
 let attract = 0;                    // the title loop's demo playing now (D_DoAdvanceDemo's DEMOn), 0 outside it
@@ -183,6 +211,11 @@ window.addEventListener('keydown', (e) => {
     keys.clear();
     ({ F1: () => menu.openReadThis(), F2: () => menu.openSave(), F3: () => menu.openLoad(), F4: () => menu.openSound(),
       F6: () => menu.quickSave(), F7: () => menu.endGame(), F9: () => menu.quickLoad(), F10: () => menu.quit() })[e.key]?.();
+    return;
+  }
+  if (e.key === 'F12') {
+    e.preventDefault();
+    spyNext();
     return;
   }
   if (title && menu) {
@@ -820,7 +853,9 @@ async function startMapNow(name, newGame, { netDemo = undefined, skill = null, s
     skill, newGame, players: net?.players ?? demoNet?.players ?? 1, deathmatch: net?.deathmatch ?? demoNet?.deathmatch ?? 0,
     timer: net?.timer ?? 0, ...gameOptions, seed: s,
   });
-  await db.exec(`UPDATE viewcfg SET player_id = ${viewer()} WHERE id = 1`);   // (consoleplayer)
+  // (consoleplayer; displayplayer kept from level to level of a netgame or demo, else gone)
+  if (!(net || demoNet) || displayPlayer > (net?.players ?? demoNet?.players ?? 1)) displayPlayer = null;
+  await db.exec(`UPDATE viewcfg SET player_id = ${viewer()}, view_id = ${displayPlayer && displayPlayer !== viewer() ? displayPlayer : 'NULL'} WHERE id = 1`);
   lastSeed = s;
   map = { name, skyTex: skyFor(name) };
   const { rows } = await db.query(
@@ -924,7 +959,7 @@ async function netTics(tics) {
     // (a null command: that player is out of the game this tic – dropped, not yet back)
     const cmds = r.cmds.map((c) => (Array.isArray(c) ? c : null));
     cmds.forEach((c, i) => {
-      if (!c && !n.out.has(i + 1)) { n.out.add(i + 1); pageSay(`Player ${i + 1} left the game.`); netPanel(); }
+      if (!c && !n.out.has(i + 1)) { n.out.add(i + 1); pageSay(`Player ${i + 1} left the game.`); netPanel(); if (displayPlayer === i + 1) setDisplayPlayer(null); }
       else if (c && n.out.has(i + 1)) { n.out.delete(i + 1); pageSay(`Player ${i + 1} is back.`); netPanel(); }
     });
     const rows = cmds.map((c, i) => c && [i + 1, num(c[0], -1, 1), num(c[1], -1, 1), num(c[2], -Math.PI, Math.PI),
@@ -1001,6 +1036,7 @@ async function beginNet({ me, players, mapName, skill, seed, deathmatch = 0, tim
   if (recorder) finishRecording();
   demoPlayer = null;
   paused = false;
+  displayPlayer = null;   // (a new netgame: your own eyes)
   const send = (to, m) => {
     if (to === 'all') for (const l of links.values()) l.send(m);
     else links.get(to)?.send(m);
@@ -1127,6 +1163,7 @@ function leaveNet(why) {
   Object.assign(lobby, { role: null, links: [], invite: null, guest: null, room: null });
   if (net) console.info(`[firebird-doom] co-op over: ${why}`);
   net = null;
+  displayPlayer = null;
   netPanel();
 }
 
@@ -1671,7 +1708,10 @@ async function frameNow() {
     // reads is the map's own. While none of that changes (standing still, no
     // door or lift moving) its answer is the same, so the last one is kept.
     const [sectors] = await q('SELECT * FROM frame_sectors');
-    const wallKey = [levelSerial, settings.renderer, renderer.w, renderer.h, viewer(), hud.PX, hud.PY, hud.PANGLE, hud.VIEW_Z,
+    // (F12: the view, the weapon in hand, extralight and fixedcolormap are displayplayer's –
+    // R_SetupFrame's viewplayer –, the rest the console player's)
+    const vh = displayPlayer ? (await db.query(`SELECT * FROM hud_row(${displayPlayer})`, [], { rowMode: 'object' })).rows[0] ?? hud : hud;
+    const wallKey = [levelSerial, settings.renderer, renderer.w, renderer.h, shownPlayer(), vh.PX, vh.PY, vh.PANGLE, vh.VIEW_Z,
       sectors.map((r) => `${r[1]},${r[2]},${r[6]}`).join(';')].join('|');
     const reuse = wallCache?.key === wallKey;
     if (reuse) wallsReused++;
@@ -1712,20 +1752,21 @@ async function frameNow() {
     // P_PlayerThink's fixedcolormap: invulnerable, the inverse greys (32);
     // with the goggles, nearly full bright (1) – both flicker off in the last four seconds
     const blink = (n) => n > 4 * 32 || (n & 8);
-    const fixedColormap = blink(hud.INVULN_TICS) ? 32 : blink(hud.INFRA_TICS) ? 1 : null;
+    const fixedColormap = blink(vh.INVULN_TICS) ? 32 : blink(vh.INFRA_TICS) ? 1 : null;
     // ST_doPaletteStuff: pain red (berserk's red, fading over 768 tics, counts
     // as pain), else pickup gold, else the radiation suit's green (13)
     const red = Math.max(hud.DAMAGE_COUNT, hud.STRENGTH_TICS ? 12 - (hud.STRENGTH_TICS >> 6) : 0);
     const palette = red > 0 ? Math.min(8, (red + 7) >> 3)
       : hud.BONUS_COUNT ? Math.min(12, 8 + ((hud.BONUS_COUNT + 7) >> 3))
         : blink(hud.IRON_TICS) ? 13 : 0;
-    renderer.drawView({ x: hud.PX, y: hud.PY, z: hud.VIEW_Z, angle: hud.PANGLE, tic: hud.TIC, palette, fixedColormap,
-      extralight: extraLight(hud) },
+    lastView = { player: shownPlayer(), x: vh.PX, y: vh.PY, angle: vh.PANGLE };
+    renderer.drawView({ x: vh.PX, y: vh.PY, z: vh.VIEW_Z, angle: vh.PANGLE, tic: hud.TIC, palette, fixedColormap,
+      extralight: extraLight(vh) },
       walls, sprites, map);
     // R_DrawViewBorder round a small view (FLOOR7_2, DOOM II's GRNROCK)
     if (renderer.scaledW < 320) renderer.drawBorder(wad.mapNames().some((m) => m.startsWith('MAP')) ? 'GRNROCK' : 'FLOOR7_2');
     renderer.composeView();
-    drawWeapon(renderer, hud);   // (dead, it's lowered out of sight: A_Lower)
+    drawWeapon(renderer, vh);   // (dead, it's lowered out of sight: A_Lower)
     if (showMap) drawAutomap(tics);
     // (the face still keeps its time with the bar off: ST_Ticker runs regardless)
     const faceNow = face.update(hud, tics, lastFire);
@@ -2117,6 +2158,9 @@ async function boot() {
         await said(gone.link);
         return { guest, host: await said(host.accept(gone.reply)) };
       },
+      // whose eyes the view is through (F12: displayplayer)
+      get displayPlayer() { return shownPlayer(); },
+      get view() { return lastView; },
       get net() { return net && { me: net.me, host: net.ls.hostId, links: net.ls.reachable().sort(), players: net.players, deathmatch: net.deathmatch, timer: net.timer, nomonsters: net.nomonsters, respawn: net.respawn, fast: net.fast, tic: net.ls.executed, error: net.ls.error, sums: Object.fromEntries(net.sums), paused: net.paused }; },
       // a slot's save, for tests: its name, map and the game it holds
       saveRecord: (slot) => saves.get(`${wadKey}|${slot}`),

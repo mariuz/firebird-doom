@@ -59,7 +59,8 @@ CREATE TABLE viewcfg (
   projy  DOUBLE PRECISION NOT NULL,   -- vertical (differs in low detail mode)
   near_z DOUBLE PRECISION NOT NULL,   -- near clip plane in map units
   use_bsp SMALLINT DEFAULT 1 NOT NULL, -- 1 = BSP front-to-back with solidsegs, 0 = every linedef
-  player_id SMALLINT DEFAULT 1 NOT NULL -- whose eyes this browser sees through (consoleplayer)
+  player_id SMALLINT DEFAULT 1 NOT NULL, -- whose game this browser plays (consoleplayer)
+  view_id   SMALLINT                     -- whose eyes the view is through, F12 (displayplayer); NULL: player_id's
 );
 
 -- A netgame's tic: every player's ticcmd, written before NET_TIC runs it.

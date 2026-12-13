@@ -269,6 +269,26 @@ try {
   assert(JSON.stringify(coopArrows) === JSON.stringify([{ id: 1, color: 112 }, { id: 2, color: 96 }]),
     `co-op automap: everyone's arrow, each in their colour (${JSON.stringify(coopArrows)})`);
 
+  // F12 (G_Responder's spy mode): the guest's view goes to player 1's eyes – where player 1
+  // stands, looking where they look – while its status bar, automap and sound stay player 2's;
+  // F12 again, and it's back (two players: round to the console player)
+  const viewOf = (pg) => pg.evaluate(async () => {
+    const f = window.doom.debug.frames;
+    for (let i = 0; i < 200 && window.doom.debug.frames < f + 3; i++) await new Promise((r) => setTimeout(r, 50));
+    const at = await window.doom.sql("SELECT p.id, t.x, t.y, t.angle FROM player p JOIN things t ON t.id = p.thing_id ORDER BY p.id");
+    return { shown: window.doom.displayPlayer, view: window.doom.view, at, arrows: window.doom.automap.arrows };
+  });
+  await guest.evaluate(() => document.activeElement?.blur());
+  await guest.keyboard.press('F12');
+  const spying = await viewOf(guest);
+  const near = (v, p) => p && Math.hypot(v.x - p.X, v.y - p.Y) < 1;
+  await guest.keyboard.press('F12');
+  const home = await viewOf(guest);
+  const spyArrows = await arrowsNow(guest);
+  assert(spying.shown === 1 && spying.view.player === 1 && near(spying.view, spying.at[0]) && !near(spying.view, spying.at[1])
+      && home.shown === 2 && home.view.player === 2 && near(home.view, home.at[1]) && JSON.stringify(spyArrows) === JSON.stringify(coopArrows),
+    `F12 in co-op: the guest sees through player 1's eyes (${spying.view.x.toFixed(0)}, ${spying.view.y.toFixed(0)}), and F12 again back through its own (${home.view.x.toFixed(0)}, ${home.view.y.toFixed(0)}); its automap stays its own`);
+
   // a level exit: everyone to the intermission, then on to the next map together. (The
   // nearest line ahead of player 1 becomes a W1 exit on both pages, before anyone reaches it:
   // a change to the map that's the same in both games.)
@@ -405,6 +425,10 @@ try {
   await guest.evaluate(() => document.activeElement?.blur());
   const dmArrows = await arrowsNow(guest);
   assert(JSON.stringify(dmArrows) === JSON.stringify([{ id: 2, color: 96 }]), `deathmatch automap: only your own arrow (${JSON.stringify(dmArrows)})`);
+  // …and no spying in deathmatch (singledemo || !deathmatch): F12 leaves the view its own
+  await guest.keyboard.press('F12');
+  const dmSpy = await viewOf(guest);
+  assert(dmSpy.shown === 2 && dmSpy.view.player === 2, `F12 in deathmatch: the view stays your own (player ${dmSpy.shown})`);
   // the guest kills the host: a frag for player 2, on both status bars' numbers. (The damage goes
   // into each page's database directly, not through the ticcmds, so the two may take it on
   // different tics: then the next checksum stops the game, as it should – the wait after the

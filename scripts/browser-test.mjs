@@ -213,8 +213,10 @@ try {
   for (const c of 'BROWSER') await key(c, 30);
   await key('Enter', 1500);
   const saved = await pos();
-  await page.keyboard.down('KeyW'); await page.waitForTimeout(1200); await page.keyboard.up('KeyW');
-  await page.waitForTimeout(800);
+  // (held for 20 of the game's tics, however long they take: beside the other tests 1.2 s could
+  // pass with none, and the player hadn't moved)
+  await page.keyboard.down('KeyW'); await waitTics(20); await page.keyboard.up('KeyW');
+  await waitTics(10);
   const walked = await pos();
   await key('F9', 300);
   assert(/BROWSER/.test(await doom(() => window.doom.menu.message?.text ?? '')), 'F9 asks to quickload BROWSER');
@@ -279,6 +281,11 @@ try {
   await said('Gamma: off');
   const g0 = await doom(() => [window.doom.gamma, window.doom.lastSaid].join(' / '));
   assert(g1 === '1 / Gamma: level 1' && g0 === '0 / Gamma: off', `F11 steps the gamma (${g1}; four more: ${g0})`);
+  // F12 alone: spy mode goes round the players in the game, and alone that's you (G_Responder)
+  await page.keyboard.press('F12');
+  await page.waitForTimeout(300);
+  const spyAlone = await doom(() => [window.doom.displayPlayer, window.doom.view?.player]);
+  assert(spyAlone[0] === 1 && spyAlone[1] === 1, `F12 alone keeps your own view (player ${spyAlone.join(', ')})`);
   }
 
   // the screen size keys

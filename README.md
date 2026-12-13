@@ -738,6 +738,16 @@ questions come from the WAD's DEHACKED
 is our own. Some browsers keep <kbd>F6</kbd> for the address bar when the page doesn't have
 the focus, so click the game first. `npm run test:menu` checks each step.
 
+<kbd>F12</kbd> isn't the menu's: it's `G_Responder`'s spy key. In a co-op game, or while a demo you
+loaded plays, it moves the view to the next player in the game, round to you again
+(`displayplayer`). You see what they see: where they stand, the weapon in their hands, their
+goggles' or invulnerability's colours. The status bar, the automap, the messages and the sound stay
+your own, as DOOM's do, since it sets those up for `consoleplayer` at a level's start. In
+deathmatch it does nothing, except in a demo you loaded (`singledemo`). The view
+(`VIEWCFG.VIEW_ID`) is all that changes, so the game itself doesn't notice. The co-op test sees the
+guest's view go to player 1's place and back, its automap staying its own, and F12 ignored in
+deathmatch. The browser test checks F12 alone keeps your own view.
+
 **Saves → Export** under the view downloads the current WAD's six slots as one JSON file, and
 **Import…** reads such a file back into this browser, or another one. It writes the slots the file
 has filled and leaves the rest alone, and asks first before replacing a save. A file made for
@@ -1362,7 +1372,7 @@ arrow keys move, <kbd>Ctrl</kbd> or a click fires, <kbd>Space</kbd>/<kbd>E</kbd>
 launcher, plasma gun, BFG9000). As in DOOM (`P_PlayerThink`), <kbd>1</kbd> brings out the chainsaw
 when you have one – the fist only when the chainsaw is in hand and you're berserk – and in DOOM II
 <kbd>3</kbd> the super shotgun when you have it and it isn't in hand. A change takes the old weapon down and the new one up. <kbd>Tab</kbd> shows the
-automap (type IDDT on it to reveal everything), <kbd>P</kbd> pauses, <kbd>Esc</kbd> opens the menu, and the function keys do what DOOM's do: <kbd>F1</kbd> help, <kbd>F2</kbd> save, <kbd>F3</kbd> load, <kbd>F4</kbd> sound volume, <kbd>F5</kbd> detail, <kbd>F6</kbd>/<kbd>F9</kbd> quicksave and quickload, <kbd>F7</kbd> end game, <kbd>F8</kbd> messages on/off, <kbd>F10</kbd> quit, <kbd>F11</kbd> gamma correction. Under the view you can set **Detail** (320 or 160 columns),
+automap (type IDDT on it to reveal everything), <kbd>P</kbd> pauses, <kbd>Esc</kbd> opens the menu, and the function keys do what DOOM's do: <kbd>F1</kbd> help, <kbd>F2</kbd> save, <kbd>F3</kbd> load, <kbd>F4</kbd> sound volume, <kbd>F5</kbd> detail, <kbd>F6</kbd>/<kbd>F9</kbd> quicksave and quickload, <kbd>F7</kbd> end game, <kbd>F8</kbd> messages on/off, <kbd>F10</kbd> quit, <kbd>F11</kbd> gamma correction, <kbd>F12</kbd> through another player's eyes (co-op, demos). Under the view you can set **Detail** (320 or 160 columns),
 **Renderer** (BSP + solidsegs, or brute force), **Skill** (1–5), **No monsters**, **Respawn** and **Fast** (DOOM's
 command-line options, for this visit only), **Display** (WebGL palette shader or Canvas 2D),
 **Smooth upscaling**, **Mouse moves forward**, **Audio** on/off (<kbd>M</kbd>), and **Sound** and **Music** volume. These settings

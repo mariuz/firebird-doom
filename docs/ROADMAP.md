@@ -128,6 +128,11 @@ Everything else below is done.
 
 ## Game flow and menus
 
+- ~~**F12, the spy key.**~~ Done: `G_Responder`'s `displayplayer`, which the second pass through
+  `g_game.c` had missed. In co-op, or in a demo you loaded, it cycles the view through the players
+  in the game. The status bar, automap, messages and sound stay `consoleplayer`'s. In deathmatch
+  it does nothing unless the demo is your own (`singledemo`).
+
 - ~~**Rewind.**~~ Done (not vanilla, asked for): Backspace goes back about a second a press, as far
   as half a minute, alone in a level (not in a netgame or a demo). `src/rewind.js` makes snapshot
   tables from the schema's own columns; `REWIND_TAKE` copies a save's worth of rows inside the

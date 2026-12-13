@@ -91,7 +91,7 @@ BEGIN
     FROM player p
     JOIN things th ON th.id = p.thing_id
    CROSS JOIN viewcfg c
-   WHERE p.id = c.player_id AND c.id = 1
+   WHERE p.id = COALESCE(c.view_id, c.player_id) AND c.id = 1
     INTO px, py, pz, ca, sa, w, h, proj, projy, nz;
   hw = w / 2;
   hh = h / 2;
@@ -265,7 +265,7 @@ BEGIN
     FROM player p
     JOIN things th ON th.id = p.thing_id
    CROSS JOIN viewcfg c
-   WHERE p.id = c.player_id AND c.id = 1
+   WHERE p.id = COALESCE(c.view_id, c.player_id) AND c.id = 1
     INTO px, py, pz, ca, sa, w, h, proj, projy, nz;
   hw = w / 2;
   hh = h / 2;
@@ -464,7 +464,7 @@ BEGIN
     JOIN things th ON th.id = p.thing_id
    CROSS JOIN viewcfg c
    CROSS JOIN game g
-   WHERE p.id = c.player_id AND c.id = 1 AND g.id = 1
+   WHERE p.id = COALESCE(c.view_id, c.player_id) AND c.id = 1 AND g.id = 1
     INTO px, py, pz, pa, w, h, proj, projy, nz, tic, me;
   ca = COS(pa);
   sa = SIN(pa);
@@ -540,7 +540,7 @@ DECLARE brute CURSOR FOR (SELECT col, depth, u, line_id, back_view, open_top, op
 BEGIN
   -- viewcfg.use_bsp picks the slice generator; the clipping is the same
   SELECT vc.use_bsp, vc.h, vc.projy, p.view_z FROM viewcfg vc CROSS JOIN player p
-   WHERE vc.id = 1 AND p.id = vc.player_id
+   WHERE vc.id = 1 AND p.id = COALESCE(vc.view_id, vc.player_id)
     INTO use_bsp, h, projy, pz;
   IF (use_bsp = 1) THEN OPEN bsp; ELSE OPEN brute;
   WHILE (1 = 1) DO
